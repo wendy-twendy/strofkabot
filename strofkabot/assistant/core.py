@@ -266,9 +266,10 @@ class Assistant:
                     messages, tools, final, request_id, channel_id, ctx.trigger
                 )
             except openai.BadRequestError as exc:
-                # The server-side web search tool is newer than the Chat Completions docs;
-                # if a provider rejects it, fall back to our own web_search tool for good.
-                if self.web_mode == "server_tool" and "tool" in str(exc).lower():
+                # The server-side web search tool is newer than the Chat Completions docs.
+                # If a request is rejected while it is on, retry once with our own
+                # web_search tool and keep using that from then on.
+                if self.web_mode == "server_tool":
                     logger.warning(
                         "server web search rejected (%s); switching to plugin mode", exc.status_code
                     )

@@ -45,7 +45,7 @@ ASSISTANT_TOOL_TIMEOUT_SECONDS = 25
 # Web search: "server_tool" = OpenRouter's openrouter:web_search tool (model decides,
 # provider-native engine); "plugin" = our own web_search tool that makes one search
 # call with OpenRouter's web plugin.
-WEB_SEARCH_MODE = "server_tool"
+WEB_SEARCH_MODE = os.getenv("LLUMI_WEB_SEARCH") or "server_tool"
 WEB_SEARCH_ENGINE = "native"
 WEB_SEARCH_MAX_USES = 3
 

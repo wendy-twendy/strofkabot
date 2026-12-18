@@ -195,6 +195,15 @@ async def test_server_search_rejected_falls_back_to_function_tool():
     assert "web_search" in names and "openrouter:web_search" not in names
 
 
+async def test_any_rejection_in_server_search_mode_retries_once_with_plugin():
+    bad = status_error(openai.BadRequestError, 400, "Provider returned error")
+    client, comp = fake_client([bad, bad])
+    a = assistant(client, [])
+    result = await a.answer(ctx(), MEMBERS, request_id="r8b")
+    assert result.error == "provider" and a.web_mode == "plugin"
+    assert len(comp.calls) == 2  # retried once, not forever
+
+
 async def test_history_tool_offered_only_when_available():
     client, comp = fake_client([completion("a")])
     await assistant(client, [], history=None).answer(ctx(), MEMBERS, request_id="r9")
