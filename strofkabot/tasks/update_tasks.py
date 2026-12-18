@@ -98,15 +98,15 @@ class BackgroundTaskManager:
         current_time = datetime.datetime.now(datetime.UTC)
         scan_until = current_time - datetime.timedelta(days=1)
 
-        channels = [
-            channel
-            for channel in self.guild.text_channels
-            if channel.permissions_for(self.guild.me).read_messages
-        ]
+        def readable(parent):
+            permissions = parent.permissions_for(self.guild.me)
+            return permissions.read_messages and permissions.read_message_history
 
-        # Gather returns results in order, avoiding concurrent list modification
+        channels = [channel for channel in self.guild.text_channels if readable(channel)]
+        forums = [forum for forum in self.guild.forums if readable(forum)]
         results = await asyncio.gather(
-            *(self._process_channel(channel, scan_until) for channel in channels)
+            *(self._process_channel(channel, scan_until) for channel in channels),
+            *(self._process_threads(parent, scan_until) for parent in channels + forums),
         )
 
         # Sum up results from all channels
@@ -116,10 +116,48 @@ class BackgroundTaskManager:
         self.logger.info(f"Database update completed. Total messages added: {total_message_count}")
         self.logger.info(f"Total reactions processed: {total_reaction_count}")
 
+    async def _process_threads(self, parent, scan_until: datetime.datetime) -> tuple[int, int]:
+        # Limit concurrency to one thread per parent, even for large archives.
+        seen = set()
+        messages = reactions = 0
+
+        async def scan(thread):
+            nonlocal messages, reactions
+            if thread.id in seen:
+                return
+            seen.add(thread.id)
+            if (
+                thread.is_private()
+                and not thread.me
+                and not parent.permissions_for(self.guild.me).manage_threads
+            ):
+                return
+            count, reacts = await self._process_channel(
+                thread, scan_until, channel_name=f"{parent.name}/{thread.name}"
+            )
+            messages += count
+            reactions += reacts
+
+        for thread in parent.threads:
+            await scan(thread)
+        try:
+            # Both text and forum channels default to public archives.
+            async for thread in parent.archived_threads(limit=None):
+                await scan(thread)
+        except discord.HTTPException as error:
+            self.logger.warning(
+                "Listing archived threads failed parent_id=%s status=%s code=%s",
+                parent.id,
+                error.status,
+                error.code,
+            )
+        return messages, reactions
+
     async def _process_channel(
         self,
-        channel: discord.TextChannel,
+        channel: discord.TextChannel | discord.Thread,
         scan_until: datetime.datetime,
+        channel_name: str | None = None,
     ) -> tuple[int, int]:
         """Process a single channel for new messages.
 
@@ -129,7 +167,7 @@ class BackgroundTaskManager:
         last_scanned = await self.db.get_last_scanned_timestamp(channel.id) or datetime.datetime(
             2017, 1, 1, tzinfo=datetime.UTC
         )
-        self.logger.info(f"Updating channel: {channel.name} (ID: {channel.id})")
+        self.logger.info("Updating channel id=%s", channel.id)
         self.logger.info(f"Last scanned timestamp for this channel: {last_scanned}")
 
         messages_to_insert = []
@@ -199,7 +237,7 @@ class BackgroundTaskManager:
                     HistoryMessage(
                         id=message.id,
                         channel_id=channel.id,
-                        channel_name=channel.name,
+                        channel_name=channel_name or channel.name,
                         author_id=message.author.id,
                         author_name=message.author.display_name,
                         content=message.content or "",
@@ -275,6 +313,13 @@ class BackgroundTaskManager:
             await self.db.update_last_scanned_timestamp(channel.id, scan_until)
             self.logger.info(
                 "Channel %s updated, added %d messages", channel.id, total_message_count
+            )
+        except discord.HTTPException as error:
+            self.logger.warning(
+                "Scanning channel failed id=%s status=%s code=%s",
+                channel.id,
+                error.status,
+                error.code,
             )
         except Exception:
             self.logger.exception("Error processing channel id=%s", channel.id)

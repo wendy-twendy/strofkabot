@@ -935,3 +935,69 @@ async def test_scan_rolls_back_failed_batch_and_resumes_at_exact_message(
     assert (await db.fetch_user_monthly_stats(2, 2024, 1))[0] == 150
     assert await db.get_history_message_count() == 150
     assert await db.get_last_scanned_timestamp(7) == cutoff
+
+
+async def test_text_and_forum_threads_have_independent_history(message_database):
+    db = message_database
+    bot = MagicMock()
+    bot.user.id = 1
+    manager = BackgroundTaskManager(
+        bot, db, UserStats(db), MessageFilter(), logging.getLogger("test")
+    )
+    text, forum = MagicMock(id=5), MagicMock(id=6)
+    text.name, forum.name = "text", "forum"
+    manager.guild = MagicMock(text_channels=[text], forums=[forum])
+
+    async def empty(**kwargs):
+        if False:
+            yield
+
+    text.history = empty
+    text.permissions_for.return_value.manage_threads = False
+    private = MagicMock(id=7, me=None)
+    private.is_private.return_value = True
+
+    def thread(tid):
+        child = MagicMock(id=tid)
+        child.name = str(tid)
+        child.is_private.return_value = False
+
+        async def history(after, **kwargs):
+            when = datetime.datetime(2024, 1, 1, tzinfo=datetime.UTC)
+            if after < when:
+                yield MagicMock(
+                    id=tid,
+                    author=MagicMock(id=2, display_name="test"),
+                    created_at=when,
+                    reference=None,
+                    reactions=[],
+                    attachments=[],
+                    content="sample",
+                )
+
+        child.history = history
+        return child
+
+    for parent in (text, forum):
+        active = thread(parent.id * 10)
+        parent.threads = [active]
+        parent.archived_threads.return_value.__aiter__.return_value = [
+            active,
+            thread(active.id + 1),
+        ]
+    text.threads.append(private)
+    await manager.update_db()
+    await manager.update_db()
+    private.history.assert_not_called()
+    async with db.conn.execute(
+        "SELECT channel_id, channel_name FROM message_history ORDER BY channel_id"
+    ) as cursor:
+        assert await cursor.fetchall() == [
+            (50, "text/50"),
+            (51, "text/51"),
+            (60, "forum/60"),
+            (61, "forum/61"),
+        ]
+    assert (await db.fetch_user_monthly_stats(2, 2024, 1))[0] == 4
+    for tid in (50, 51, 60, 61):
+        assert await db.get_last_scanned_timestamp(tid)
