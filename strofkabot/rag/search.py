@@ -60,9 +60,10 @@ _WORD_RE = re.compile(r"\w+", re.UNICODE)
 
 SEARCH_MODES = ("hybrid", "vector", "text")
 SORT_ORDERS = ("relevance", "oldest", "newest")
-# Word-match candidates taken per query when results are sorted by date, so that
-# "first time / last time" questions can reach matches that rank low on relevance.
-SORTED_CANDIDATES = 300
+# Word matches considered per query when results are sorted by date (ids and dates
+# only, ~30 ms for 5,000), so "first / last time" reaches matches that rank low on
+# relevance: the first "chatgpt" is #611 of 611 by score.
+SORTED_CANDIDATES = 5000
 # How far apart (same channel) two stored pieces can be and still count as neighbours.
 NEIGHBOUR_WINDOW = datetime.timedelta(days=3)
 
@@ -303,11 +304,14 @@ class HistorySearch:
         started = time.monotonic()
         ranked: list[tuple[str, list[dict]]] = []
         if sort != "relevance":
+            starts: dict[str, str] = {}
             for query in queries:
-                ranked.append(("text", self._text_rows(table, query, where, SORTED_CANDIDATES)))
-            hits = sorted(rrf_fuse(ranked), key=lambda h: h.start_time, reverse=(sort == "newest"))[
-                :k
-            ]
+                for row in self._text_rows(
+                    table, query, where, SORTED_CANDIDATES, columns=["id", "start_time"]
+                ):
+                    starts[row["id"]] = row["start_time"]
+            chosen = sorted(starts, key=starts.get, reverse=(sort == "newest"))[:k]
+            hits = self._hits_by_id(table, chosen)
         else:
             if mode in ("hybrid", "vector"):
                 for vector in vectors:
@@ -346,13 +350,20 @@ class HistorySearch:
             query = query.nprobes(NPROBES).refine_factor(REFINE_FACTOR)
         return query.to_list()
 
-    def _text_rows(self, table, text: str, where, limit: int = CANDIDATES_PER_LIST) -> list[dict]:
+    def _text_rows(
+        self,
+        table,
+        text: str,
+        where,
+        limit: int = CANDIDATES_PER_LIST,
+        columns: list[str] | None = None,
+    ) -> list[dict]:
         if not _WORD_RE.search(text):
             return []
         query = (
             table.search(MatchQuery(text, "document"), query_type="fts")
             .limit(limit)
-            .select([*SELECT_COLUMNS, "_score"])
+            .select([*(columns or SELECT_COLUMNS), "_score"])
         )
         if where:
             query = query.where(where, prefilter=True)
@@ -361,6 +372,21 @@ class HistorySearch:
         except Exception as exc:  # no FTS index yet, or a query the parser rejects
             logger.warning("full-text search skipped (%s): %s", type(exc).__name__, exc)
             return []
+
+    def _hits_by_id(self, table, ids: list[str]) -> list[HistoryHit]:
+        """Full rows for these ids, in the given order (matched by words)."""
+        if not ids:
+            return []
+        quoted = ", ".join(f"'{_sql_quote(i)}'" for i in ids)
+        rows = (
+            table.search()
+            .where(f"id IN ({quoted})")
+            .select(SELECT_COLUMNS)
+            .limit(len(ids))
+            .to_list()
+        )
+        by_id = {r["id"]: r for r in rows}
+        return [_to_hit(by_id[i], 0.0, {"text"}) for i in ids if i in by_id]
 
     def match_channels(self, wanted: str) -> list[str]:
         """Channel names containing `wanted`, ignoring case and accents (politike → politikë)."""
