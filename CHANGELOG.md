@@ -19,6 +19,7 @@ What changed for people using Llumi on the server.
   - it answers "first time" and "last time" questions;
   - channel names work without accents, and so do Albanian name forms ("Anës" finds Ana).
 - If it can't find something in the history, it says so instead of making it up.
+- When it answers from the history, it says roughly when it was said (month and year).
 - `!ask`, @mentions and replies to Llumi work as before, including images and `-nc`.
 
 ### New

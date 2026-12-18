@@ -50,8 +50,11 @@ SERVER_HISTORY_SPEC = {
                     "minItems": 1,
                     "maxItems": 3,
                     "description": (
-                        "1-3 short searches of distinctive words, e.g. one Albanian and one "
-                        "English, or a topic plus key slang."
+                        "1-3 short searches (1-3 words each) that use DIFFERENT words: e.g. "
+                        "one English, one Albanian, one with only the rarest word (a name, "
+                        "number, brand or odd word). Not the same word in other spellings, "
+                        "and no common words (te, me, dhe, do, kur, the, to, want, go): they "
+                        "match thousands of messages."
                     ),
                 },
                 "people": {
