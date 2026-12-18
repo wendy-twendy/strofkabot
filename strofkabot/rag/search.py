@@ -306,8 +306,14 @@ class HistorySearch:
         if sort != "relevance":
             starts: dict[str, str] = {}
             for query in queries:
+                # every word must match: "skibidi toilet" must not date the first "toilet"
                 for row in self._text_rows(
-                    table, query, where, SORTED_CANDIDATES, columns=["id", "start_time"]
+                    table,
+                    query,
+                    where,
+                    SORTED_CANDIDATES,
+                    columns=["id", "start_time"],
+                    operator="AND",
                 ):
                     starts[row["id"]] = row["start_time"]
             chosen = sorted(starts, key=starts.get, reverse=(sort == "newest"))[:k]
@@ -321,6 +327,14 @@ class HistorySearch:
             if mode in ("hybrid", "text"):
                 for query in queries:
                     ranked.append(("text", self._text_rows(table, query, where)))
+                    if len(query.split()) > 1:
+                        # Pieces with every word: word scores push long pieces down, so a
+                        # 4,500-character chat with "sourdough" and "psyop" came 8th behind
+                        # short ones with just "sourdough". +3 of 46 real bot searches found
+                        # the right chat; no change on the 150 generated questions.
+                        ranked.append(
+                            ("text", self._text_rows(table, query, where, operator="AND"))
+                        )
             hits = rrf_fuse(ranked)[:k]
         if expand:
             for hit in hits[:3]:
@@ -357,11 +371,13 @@ class HistorySearch:
         where,
         limit: int = CANDIDATES_PER_LIST,
         columns: list[str] | None = None,
+        operator: str = "OR",
     ) -> list[dict]:
+        """Word matches, best first; operator="AND" keeps only pieces with every word."""
         if not _WORD_RE.search(text):
             return []
         query = (
-            table.search(MatchQuery(text, "document"), query_type="fts")
+            table.search(MatchQuery(text, "document", operator=operator), query_type="fts")
             .limit(limit)
             .select([*(columns or SELECT_COLUMNS), "_score"])
         )

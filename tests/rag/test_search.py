@@ -334,3 +334,23 @@ async def test_get_hit_and_neighbours(search):
     prev, nxt = search.neighbours(search.get_hit("c1"))
     assert prev is None and nxt.chunk_id == "c2"
     assert search.get_hit("missing") is None
+
+
+async def test_date_sort_needs_every_word(search):
+    # c1 (older) has "kush" only; c6 has "kush" and "filmin"
+    hits = await search.search(["kush filmin"], sort="oldest")
+    assert [h.chunk_id for h in hits] == ["c6"]
+
+
+async def test_multi_word_queries_also_rank_all_word_matches(search, monkeypatch):
+    seen = []
+    real = search._text_rows
+
+    def spy(table, text, where, *args, **kw):
+        seen.append((text, kw.get("operator", "OR")))
+        return real(table, text, where, *args, **kw)
+
+    monkeypatch.setattr(search, "_text_rows", spy)
+    hits = await search.search(["kush filmin", "plazh"], mode="text")
+    assert seen == [("kush filmin", "OR"), ("kush filmin", "AND"), ("plazh", "OR")]
+    assert hits[0].chunk_id == "c6"
