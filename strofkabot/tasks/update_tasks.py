@@ -140,17 +140,45 @@ class BackgroundTaskManager:
         replies_to_update = []
         total_message_count = 0
         total_reaction_count = 0
-        last_message_time = last_scanned  # Start from last scanned, not scan_until
-        last_message_id = None
-        error_occurred = False
+
+        async def flush_batch():
+            if not history_messages_to_insert:
+                return
+            newest = history_messages_to_insert[-1]
+            async with self.db.transaction():
+                await self.db.add_history_messages(history_messages_to_insert)
+                if messages_to_insert:
+                    await self.db.add_messages(messages_to_insert)
+                if attachments_to_insert:
+                    await self.db.add_attachments(attachments_to_insert)
+                if stats_to_update:
+                    await self.user_stats.batch_update_stats(stats_to_update)
+                if reactions_to_update:
+                    await self.user_stats.batch_update_reaction_stats(reactions_to_update)
+                if replies_to_update:
+                    await self.db.batch_upsert_reply_stats(replies_to_update)
+                await self.db.update_scrape_progress(channel.id, newest.id)
+                await self.db.update_last_scanned_timestamp(channel.id, newest.timestamp)
+            history_messages_to_insert.clear()
+            messages_to_insert.clear()
+            attachments_to_insert.clear()
+            stats_to_update.clear()
+            reactions_to_update.clear()
+            replies_to_update.clear()
 
         try:
-            async for message in channel.history(after=last_scanned, before=scan_until, limit=None):
+            after = last_scanned
+            # Discord datetime cursors exclude the entire millisecond. Resume
+            # interrupted batches by snowflake to keep messages tied on time.
+            last_id = await self.db.get_last_message_id(channel.id)
+            if last_id and discord.utils.snowflake_time(last_id) == last_scanned:
+                after = discord.Object(id=last_id)
+            async for message in channel.history(
+                after=after, before=scan_until, limit=None, oldest_first=True
+            ):
                 if message.author.id == self.bot.user.id:
                     continue
 
-                last_message_time = message.created_at
-                last_message_id = message.id
                 reaction_count = self._get_all_reacts(message)
                 reply_info = get_reply_info(message)
                 replied_to_author_id = reply_info[3]
@@ -183,33 +211,15 @@ class BackgroundTaskManager:
                     )
                 )
 
-                # Batch insert history messages
-                if len(history_messages_to_insert) >= 100:
-                    await self.db.add_history_messages(history_messages_to_insert)
-                    history_messages_to_insert.clear()
-
-                # Skip messages with no content for stats/quality filtering
                 if not message.content.strip():
+                    if len(history_messages_to_insert) >= 100:
+                        await flush_batch()
                     continue
 
                 stats_to_update.append((message.author.id, reaction_count, message.created_at))
                 # Collect reactions for batching instead of writing immediately
                 reaction_tuples = await self._collect_reactions(message)
                 reactions_to_update.extend(reaction_tuples)
-
-                if len(stats_to_update) >= 100:
-                    await self.user_stats.batch_update_stats(stats_to_update)
-                    stats_to_update.clear()
-
-                # Batch reactions at the same threshold as stats for consistency
-                if len(reactions_to_update) >= 100:
-                    await self.user_stats.batch_update_reaction_stats(reactions_to_update)
-                    reactions_to_update.clear()
-
-                # Batch replies at the same threshold
-                if len(replies_to_update) >= 100:
-                    await self.db.batch_upsert_reply_stats(replies_to_update)
-                    replies_to_update.clear()
 
                 # Process attachments and quality messages for high-reaction content
                 if reaction_count >= self.react_count_threshold:
@@ -258,84 +268,16 @@ class BackgroundTaskManager:
                         total_message_count += 1
                         total_reaction_count += reaction_count
 
-                # Batch insert quality messages
-                if len(messages_to_insert) >= 100:
-                    await self.db.add_messages(messages_to_insert)
-                    messages_to_insert.clear()
+                if len(history_messages_to_insert) >= 100:
+                    await flush_batch()
 
-                # Batch insert attachments
-                if len(attachments_to_insert) >= 50:
-                    await self.db.add_attachments(attachments_to_insert)
-                    attachments_to_insert.clear()
-
-        except Exception:
-            error_occurred = True
-            self.logger.exception(f"Error processing channel {channel.name} (ID: {channel.id})")
-
-        # Always try to commit remaining batches (even after error)
-        # Each batch is committed independently to maximize data saved
-        if history_messages_to_insert:
-            try:
-                await self.db.add_history_messages(history_messages_to_insert)
-            except Exception:
-                self.logger.exception(
-                    f"Error saving {len(history_messages_to_insert)} history messages for {channel.name}"
-                )
-        if messages_to_insert:
-            try:
-                await self.db.add_messages(messages_to_insert)
-            except Exception:
-                self.logger.exception(
-                    f"Error saving {len(messages_to_insert)} quality messages for {channel.name}"
-                )
-        if attachments_to_insert:
-            try:
-                await self.db.add_attachments(attachments_to_insert)
-            except Exception:
-                self.logger.exception(
-                    f"Error saving {len(attachments_to_insert)} attachments for {channel.name}"
-                )
-        if stats_to_update:
-            try:
-                await self.user_stats.batch_update_stats(stats_to_update)
-            except Exception:
-                self.logger.exception(
-                    f"Error saving {len(stats_to_update)} user stats for {channel.name}"
-                )
-        if reactions_to_update:
-            try:
-                await self.user_stats.batch_update_reaction_stats(reactions_to_update)
-            except Exception:
-                self.logger.exception(
-                    f"Error saving {len(reactions_to_update)} reactions for {channel.name}"
-                )
-        if replies_to_update:
-            try:
-                await self.db.batch_upsert_reply_stats(replies_to_update)
-            except Exception:
-                self.logger.exception(
-                    f"Error saving {len(replies_to_update)} replies for {channel.name}"
-                )
-
-        # Update timestamp to last processed message (allows resume on next run)
-        if last_message_time > last_scanned:
-            await self.db.update_last_scanned_timestamp(channel.id, last_message_time)
-
-        # Update message history scrape progress
-        if last_message_id:
-            await self.db.update_scrape_progress(channel.id, last_message_id)
-
-        if error_occurred:
-            self.logger.warning(
-                f"Channel {channel.name} partially processed due to error. "
-                f"Added {total_message_count} messages before failure."
-            )
-        else:
-            # Update timestamp to scan_until only on successful completion
+            await flush_batch()
             await self.db.update_last_scanned_timestamp(channel.id, scan_until)
             self.logger.info(
-                f"Channel {channel.name} updated. Added {total_message_count} messages."
+                "Channel %s updated, added %d messages", channel.id, total_message_count
             )
+        except Exception:
+            self.logger.exception("Error processing channel id=%s", channel.id)
 
         return (total_message_count, total_reaction_count)
 

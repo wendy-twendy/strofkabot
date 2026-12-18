@@ -5,7 +5,7 @@
 import datetime
 from dataclasses import dataclass
 
-from strofkabot.db.base import validate_month, validate_timezone_offset
+from strofkabot.db.base import transactional, validate_month, validate_timezone_offset
 
 
 @dataclass
@@ -28,6 +28,7 @@ class HistoryMessage:
 class MessageHistoryMixin:
     """Mixin providing message history operations for AI context."""
 
+    @transactional
     async def add_history_messages(self, messages: list[HistoryMessage]):
         """Batch insert messages into message_history table."""
         await self.ensure_connection()
@@ -58,7 +59,6 @@ class MessageHistoryMixin:
                 for msg in messages
             ],
         )
-        await self.conn.commit()
 
     async def get_last_message_id(self, channel_id: int) -> int | None:
         """Get the last scraped message ID for a channel (for incremental scraping)."""
@@ -72,6 +72,7 @@ class MessageHistoryMixin:
             row = await cursor.fetchone()
             return row[0] if row else None
 
+    @transactional
     async def update_scrape_progress(self, channel_id: int, last_message_id: int):
         """Update the scrape progress for a channel."""
         await self.ensure_connection()
@@ -84,7 +85,6 @@ class MessageHistoryMixin:
         """,
             (channel_id, last_message_id, datetime.datetime.now(datetime.UTC).isoformat()),
         )
-        await self.conn.commit()
 
     async def get_history_message_count(self) -> int:
         """Get total number of messages in the message_history table."""

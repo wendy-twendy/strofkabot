@@ -90,6 +90,7 @@ class TestUpdateDb:
     def manager(self):
         bot = MagicMock()
         db = MagicMock()
+        db.get_last_message_id = AsyncMock(return_value=None)
         db.get_last_scanned_timestamp = AsyncMock(return_value=None)
         db.update_last_scanned_timestamp = AsyncMock()
         db.add_history_messages = AsyncMock()
@@ -150,6 +151,7 @@ class TestProcessChannel:
         bot.user = MagicMock()
         bot.user.id = 12345
         db = MagicMock()
+        db.get_last_message_id = AsyncMock(return_value=None)
         db.get_last_scanned_timestamp = AsyncMock(return_value=None)
         db.update_last_scanned_timestamp = AsyncMock()
         db.add_messages = AsyncMock()
@@ -861,9 +863,7 @@ class TestUpdateRagEmbeddings:
 
         with patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"}):
             with patch("strofkabot.tasks.update_tasks.os.getenv", return_value="test-key"):
-                with patch(
-                    "strofkabot.tasks.update_tasks.RAG_VECTOR_STORE_DIR", non_existent_dir
-                ):
+                with patch("strofkabot.tasks.update_tasks.RAG_VECTOR_STORE_DIR", non_existent_dir):
                     # Should not raise, just skip
                     await manager.update_rag_embeddings()
 
@@ -883,9 +883,7 @@ class TestUpdateRagEmbeddings:
 
         with patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"}):
             with patch("strofkabot.tasks.update_tasks.os.getenv", return_value="test-key"):
-                with patch(
-                    "strofkabot.tasks.update_tasks.RAG_VECTOR_STORE_DIR", vector_store_dir
-                ):
+                with patch("strofkabot.tasks.update_tasks.RAG_VECTOR_STORE_DIR", vector_store_dir):
                     with patch(
                         "strofkabot.rag.ingestion.IngestionPipeline",
                         return_value=mock_pipeline,
@@ -909,9 +907,7 @@ class TestUpdateRagEmbeddings:
 
         with patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"}):
             with patch("strofkabot.tasks.update_tasks.os.getenv", return_value="test-key"):
-                with patch(
-                    "strofkabot.tasks.update_tasks.RAG_VECTOR_STORE_DIR", vector_store_dir
-                ):
+                with patch("strofkabot.tasks.update_tasks.RAG_VECTOR_STORE_DIR", vector_store_dir):
                     with patch(
                         "strofkabot.rag.ingestion.IngestionPipeline",
                         return_value=mock_pipeline,
@@ -936,9 +932,7 @@ class TestUpdateRagEmbeddings:
 
         with patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"}):
             with patch("strofkabot.tasks.update_tasks.os.getenv", return_value="test-key"):
-                with patch(
-                    "strofkabot.tasks.update_tasks.RAG_VECTOR_STORE_DIR", vector_store_dir
-                ):
+                with patch("strofkabot.tasks.update_tasks.RAG_VECTOR_STORE_DIR", vector_store_dir):
                     with patch(
                         "strofkabot.rag.ingestion.IngestionPipeline",
                         return_value=mock_pipeline,
@@ -967,9 +961,7 @@ class TestUpdateRagEmbeddings:
 
         with patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"}):
             with patch("strofkabot.tasks.update_tasks.os.getenv", return_value="test-key"):
-                with patch(
-                    "strofkabot.tasks.update_tasks.RAG_VECTOR_STORE_DIR", vector_store_dir
-                ):
+                with patch("strofkabot.tasks.update_tasks.RAG_VECTOR_STORE_DIR", vector_store_dir):
                     with patch(
                         "strofkabot.rag.ingestion.IngestionPipeline",
                         return_value=mock_pipeline,
@@ -992,9 +984,7 @@ class TestUpdateRagEmbeddings:
 
         with patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"}):
             with patch("strofkabot.tasks.update_tasks.os.getenv", return_value="test-key"):
-                with patch(
-                    "strofkabot.tasks.update_tasks.RAG_VECTOR_STORE_DIR", vector_store_dir
-                ):
+                with patch("strofkabot.tasks.update_tasks.RAG_VECTOR_STORE_DIR", vector_store_dir):
                     with patch(
                         "strofkabot.rag.ingestion.IngestionPipeline",
                         return_value=mock_pipeline,

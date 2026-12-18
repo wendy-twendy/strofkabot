@@ -5,7 +5,7 @@
 import datetime
 from dataclasses import dataclass
 
-from strofkabot.db.base import parse_datetime_safe
+from strofkabot.db.base import parse_datetime_safe, transactional
 
 
 @dataclass
@@ -23,6 +23,7 @@ class Attachment:
 class AttachmentsMixin:
     """Mixin providing attachment-related database operations."""
 
+    @transactional
     async def add_attachments(self, attachments: list[Attachment]):
         """Batch insert attachments."""
         await self.ensure_connection()
@@ -48,7 +49,6 @@ class AttachmentsMixin:
                 for att in attachments
             ],
         )
-        await self.conn.commit()
 
     async def get_random_attachment(self) -> Attachment | None:
         """Get a random attachment from the database."""

@@ -5,6 +5,8 @@
 import asyncio
 import datetime
 import logging
+from contextlib import asynccontextmanager
+from functools import wraps
 from pathlib import Path
 
 import aiosqlite
@@ -85,6 +87,17 @@ class DatabaseInitializationError(DatabaseError):
     pass
 
 
+def transactional(write):
+    """Join the caller's batch, or commit a standalone write."""
+
+    @wraps(write)
+    async def wrapped(self, *args, **kwargs):
+        async with self.transaction():
+            return await write(self, *args, **kwargs)
+
+    return wrapped
+
+
 class BaseDatabase:
     """Base class handling database connection and schema creation."""
 
@@ -92,6 +105,28 @@ class BaseDatabase:
         self.db_path = db_path
         self.conn: aiosqlite.Connection | None = None
         self._init_lock = asyncio.Lock()
+        self._write_lock = asyncio.Lock()
+        self._writer = None
+
+    @asynccontextmanager
+    async def transaction(self):
+        """Prevent other channels or commands committing a partial scan batch."""
+        task = asyncio.current_task()
+        if self._writer is task:
+            yield
+            return
+        async with self._write_lock:
+            await self.ensure_connection()
+            self._writer = task
+            try:
+                # SQLite implicitly begins the transaction at the first DML statement.
+                yield
+                await self.conn.commit()
+            except BaseException:
+                await self.conn.rollback()
+                raise
+            finally:
+                self._writer = None
 
     async def initialize(self):
         """Initialize database connection and create tables.

@@ -5,7 +5,7 @@
 import datetime
 from dataclasses import dataclass
 
-from strofkabot.db.base import parse_datetime_safe
+from strofkabot.db.base import parse_datetime_safe, transactional
 
 
 @dataclass
@@ -23,6 +23,7 @@ class Message:
 class MessagesMixin:
     """Mixin providing message-related database operations."""
 
+    @transactional
     async def add_messages(self, messages: list[Message]):
         await self.ensure_connection()
         if not self.conn:
@@ -35,8 +36,8 @@ class MessagesMixin:
         """,
             [msg.__dict__ for msg in messages],
         )
-        await self.conn.commit()
 
+    @transactional
     async def update_last_scanned_timestamp(self, channel_id: int, timestamp: datetime.datetime):
         await self.ensure_connection()
         if not self.conn:
@@ -49,7 +50,6 @@ class MessagesMixin:
         """,
             (key, timestamp.isoformat()),
         )
-        await self.conn.commit()
 
     async def get_last_scanned_timestamp(self, channel_id: int) -> datetime.datetime | None:
         await self.ensure_connection()

@@ -4,14 +4,17 @@
 
 import datetime
 
+from strofkabot.db.base import transactional
+
 
 class StatsMixin:
     """Mixin providing user stats, reactions, and analytics database operations."""
 
+    @transactional
     async def upsert_user_stats(self, author_id: int, year: int, month: int, reaction_count: int):
         """Insert or update user stats for a month."""
         await self.ensure_connection()
-        async with self.conn.execute(
+        await self.conn.execute(
             """
             INSERT INTO user_stats_monthly (author_id, year, month, total_messages, total_reactions)
             VALUES (?, ?, ?, 1, ?)
@@ -20,13 +23,13 @@ class StatsMixin:
                 total_reactions = total_reactions + excluded.total_reactions
         """,
             (author_id, year, month, reaction_count),
-        ):
-            await self.conn.commit()
+        )
 
+    @transactional
     async def batch_upsert_user_stats(self, stats: list[tuple[int, int, int, int]]):
         """Batch insert/update user stats. Each tuple: (author_id, year, month, reaction_count)."""
         await self.ensure_connection()
-        async with self.conn.executemany(
+        await self.conn.executemany(
             """
             INSERT INTO user_stats_monthly (author_id, year, month, total_messages, total_reactions)
             VALUES (?, ?, ?, 1, ?)
@@ -35,21 +38,20 @@ class StatsMixin:
                 total_reactions = total_reactions + excluded.total_reactions
         """,
             stats,
-        ):
-            await self.conn.commit()
+        )
 
+    @transactional
     async def upsert_user_mapping(self, author_id: int, username: str):
         """Insert or replace user mapping."""
         await self.ensure_connection()
         current_time = datetime.datetime.now()
-        async with self.conn.execute(
+        await self.conn.execute(
             """
             INSERT OR REPLACE INTO user_mapping (author_id, username, last_updated)
             VALUES (?, ?, ?)
         """,
             (author_id, username, current_time),
-        ):
-            await self.conn.commit()
+        )
 
     async def get_username_by_id(self, author_id: int) -> str | None:
         """Get username from user_mapping table by author_id.
@@ -71,10 +73,11 @@ class StatsMixin:
             row = await cursor.fetchone()
             return row[0] if row else None
 
+    @transactional
     async def upsert_reaction_stats(self, giver_id: int, receiver_id: int, year: int, month: int):
         """Insert or update reaction stats between two users."""
         await self.ensure_connection()
-        async with self.conn.execute(
+        await self.conn.execute(
             """
             INSERT INTO user_reactions_monthly (giver_id, receiver_id, year, month, reaction_count)
             VALUES (?, ?, ?, ?, 1)
@@ -82,13 +85,13 @@ class StatsMixin:
                 reaction_count = reaction_count + 1
         """,
             (giver_id, receiver_id, year, month),
-        ):
-            await self.conn.commit()
+        )
 
+    @transactional
     async def batch_upsert_reaction_stats(self, stats: list[tuple[int, int, int, int]]):
         """Batch insert/update reaction stats. Each tuple: (giver_id, receiver_id, year, month)."""
         await self.ensure_connection()
-        async with self.conn.executemany(
+        await self.conn.executemany(
             """
             INSERT INTO user_reactions_monthly (giver_id, receiver_id, year, month, reaction_count)
             VALUES (?, ?, ?, ?, 1)
@@ -96,13 +99,13 @@ class StatsMixin:
                 reaction_count = reaction_count + 1
         """,
             stats,
-        ):
-            await self.conn.commit()
+        )
 
+    @transactional
     async def batch_upsert_reply_stats(self, stats: list[tuple[int, int, int, int]]):
         """Batch insert/update reply stats. Each tuple: (replier_id, replied_to_id, year, month)."""
         await self.ensure_connection()
-        async with self.conn.executemany(
+        await self.conn.executemany(
             """
             INSERT INTO user_replies_monthly (replier_id, replied_to_id, year, month, reply_count)
             VALUES (?, ?, ?, ?, 1)
@@ -110,15 +113,14 @@ class StatsMixin:
                 reply_count = reply_count + 1
         """,
             stats,
-        ):
-            await self.conn.commit()
+        )
 
+    @transactional
     async def delete_all_user_stats(self):
         """Delete all user statistics and reaction data."""
         await self.ensure_connection()
         await self.conn.execute("DELETE FROM user_stats_monthly;")
         await self.conn.execute("DELETE FROM user_reactions_monthly;")
-        await self.conn.commit()
 
     async def fetch_monthly_stats(self, year: int, month: int) -> list[tuple]:
         """Fetch all user statistics for a specific month."""

@@ -382,6 +382,7 @@ class TestUpdateDb:
         mock_guild.me = MagicMock()
 
         manager.guild = mock_guild
+        mock_db.get_last_message_id.return_value = None
         mock_db.get_last_scanned_timestamp.return_value = None
 
         await manager.update_db()
@@ -407,6 +408,7 @@ class TestProcessChannel:
             yield  # Empty async generator
 
         mock_channel.history = empty_history
+        mock_db.get_last_message_id.return_value = None
         mock_db.get_last_scanned_timestamp.return_value = None
 
         scan_until = datetime.datetime.now(datetime.UTC)
@@ -454,6 +456,7 @@ class TestProcessChannel:
             yield bot_message
 
         mock_channel.history = history_with_bot_message
+        mock_db.get_last_message_id.return_value = None
         mock_db.get_last_scanned_timestamp.return_value = None
 
         scan_until = datetime.datetime.now(datetime.UTC)
@@ -503,6 +506,7 @@ class TestProcessChannel:
             yield empty_message
 
         mock_channel.history = history_with_empty
+        mock_db.get_last_message_id.return_value = None
         mock_db.get_last_scanned_timestamp.return_value = None
 
         scan_until = datetime.datetime.now(datetime.UTC)
@@ -559,6 +563,7 @@ class TestProcessChannel:
             yield low_react_message
 
         mock_channel.history = history_with_low_react
+        mock_db.get_last_message_id.return_value = None
         mock_db.get_last_scanned_timestamp.return_value = None
 
         scan_until = datetime.datetime.now(datetime.UTC)
@@ -616,6 +621,7 @@ class TestProcessChannel:
             yield high_react_message
 
         mock_channel.history = history_with_filtered
+        mock_db.get_last_message_id.return_value = None
         mock_db.get_last_scanned_timestamp.return_value = None
 
         scan_until = datetime.datetime.now(datetime.UTC)
@@ -641,6 +647,7 @@ class TestProcessChannel:
             yield
 
         mock_channel.history = empty_history
+        mock_db.get_last_message_id.return_value = None
         mock_db.get_last_scanned_timestamp.return_value = None
 
         scan_until = datetime.datetime(2024, 6, 15, tzinfo=datetime.UTC)
@@ -697,6 +704,7 @@ class TestProcessChannel:
                 yield msg
 
         mock_channel.history = history_with_many
+        mock_db.get_last_message_id.return_value = None
         mock_db.get_last_scanned_timestamp.return_value = None
 
         scan_until = datetime.datetime.now(datetime.UTC)
@@ -878,3 +886,52 @@ class TestPostPrediction:
 
         # Should log warning about channel not found
         assert "not found" in caplog.text
+
+
+async def test_scan_rolls_back_failed_batch_and_resumes_at_exact_message(
+    message_database, monkeypatch
+):
+    db = message_database
+    bot = MagicMock()
+    bot.user.id = 1
+    manager = BackgroundTaskManager(
+        bot, db, UserStats(db), MessageFilter(), logging.getLogger("test")
+    )
+    channel = MagicMock(id=7)
+    channel.name = "channel"
+    timestamp = datetime.datetime(2024, 1, 1, tzinfo=datetime.UTC)
+    base = discord.utils.time_snowflake(timestamp)
+    cutoff = timestamp + datetime.timedelta(days=1)
+
+    async def history(*, after, **kwargs):
+        start = after.id - base + 1 if isinstance(after, discord.Object) else 1
+        for i in range(start, 151):
+            yield MagicMock(
+                id=base + i,
+                author=MagicMock(id=2, display_name="test"),
+                created_at=timestamp,
+                reference=None,
+                reactions=[],
+                attachments=[],
+                content="sample",
+            )
+
+    channel.history = history
+    original = db.update_last_scanned_timestamp
+
+    async def fail_second_batch(channel_id, date):
+        if await db.get_last_message_id(channel_id) == base + 150:
+            raise RuntimeError("interrupted")
+        await original(channel_id, date)
+
+    monkeypatch.setattr(db, "update_last_scanned_timestamp", fail_second_batch)
+    await manager._process_channel(channel, cutoff)
+    assert await db.get_last_scanned_timestamp(7) == timestamp
+    assert await db.get_last_message_id(7) == base + 100
+    assert (await db.fetch_user_monthly_stats(2, 2024, 1))[0] == 100
+    assert await db.get_history_message_count() == 100
+    monkeypatch.setattr(db, "update_last_scanned_timestamp", original)
+    await manager._process_channel(channel, cutoff)
+    assert (await db.fetch_user_monthly_stats(2, 2024, 1))[0] == 150
+    assert await db.get_history_message_count() == 150
+    assert await db.get_last_scanned_timestamp(7) == cutoff

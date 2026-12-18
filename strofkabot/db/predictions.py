@@ -6,7 +6,7 @@ import datetime
 import logging
 from dataclasses import dataclass
 
-from strofkabot.db.base import parse_date_safe, parse_datetime_safe
+from strofkabot.db.base import parse_date_safe, parse_datetime_safe, transactional
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +28,7 @@ class Prediction:
 class PredictionsMixin:
     """Mixin providing prediction-related database operations."""
 
+    @transactional
     async def add_prediction(
         self,
         author_id: int,
@@ -58,7 +59,6 @@ class PredictionsMixin:
             ),
         ) as cursor:
             prediction_id = cursor.lastrowid
-        await self.conn.commit()
         return prediction_id
 
     async def get_due_predictions(
@@ -114,6 +114,7 @@ class PredictionsMixin:
             )
         return predictions
 
+    @transactional
     async def mark_prediction_posted(self, prediction_id: int) -> None:
         """Mark a prediction as posted."""
         await self.ensure_connection()
@@ -129,8 +130,8 @@ class PredictionsMixin:
             """,
             (posted_at.isoformat(), prediction_id),
         )
-        await self.conn.commit()
 
+    @transactional
     async def increment_prediction_retry(self, prediction_id: int) -> int:
         """Increment the retry count for a prediction.
 
@@ -149,7 +150,6 @@ class PredictionsMixin:
             """,
             (prediction_id,),
         )
-        await self.conn.commit()
 
         # Return the new retry count
         async with self.conn.execute(
