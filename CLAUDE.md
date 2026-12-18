@@ -30,12 +30,15 @@ python3 -m venv .venv
 
 Follow TDD: write tests first, verify they fail, then write code and confirm tests pass.
 
-**When making big AI-related changes** (to `openrouter_client.py`, `gemini_client.py`, `cogs/ai.py`, or `utils/ask_helpers.py`), run the E2E tests to verify the AI functionality still works correctly, but use only for big changes:
+**When making big AI-related changes** (to `strofkabot/assistant/`, `strofkabot/rag/search.py` or `cogs/ai.py`), also run the model comparison on invented chats. It calls the real API (~$1 for all cases), so use it only for big changes:
 
 ```bash
-# Run AI E2E tests (requires OPENROUTER_API_KEY in .env)
-set -a && source .env && set +a && .venv/bin/pytest tests/e2e/test_ask_e2e.py -v -m e2e
+# Side-by-side answers in data/bakeoff/ (requires OPENROUTER_API_KEY)
+.venv/bin/python -m strofkabot.assistant.bakeoff --models google/gemini-4-neon x-ai/grok-4.7
 ```
+
+Search quality is measured on the server, where the history lives:
+`python -m strofkabot.rag.evaluate build` once, then `python -m strofkabot.rag.evaluate run`.
 
 ## Container (Production)
 
@@ -54,8 +57,8 @@ systemctl --user stop strofkabot && podman build -t strofkabot . && systemctl --
 
 The bot requires the following in a `.env` file at the project root:
 - `LLUMI_BOT_TOKEN` - Discord bot token (required)
-- `GOOGLE_API_KEY` - Google Gemini API key (optional, for AI fallback)
 - `OPENROUTER_API_KEY` - OpenRouter API key (optional, for AI features)
+- `LLUMI_MODEL` - chat model on OpenRouter (optional, default in `config.py`)
 
 ## Architecture
 
@@ -71,13 +74,13 @@ strofkabot/
 ├── user_stats.py         # UserStats - business logic for user statistics
 ├── message_filter.py     # MessageFilter - validates message quality
 ├── artan_quotes.py       # ArtanQuotes - quote data for !artan command
-├── gemini_client.py      # Google Gemini API client (AI fallback)
-├── openrouter_client.py  # OpenRouter API client (primary AI)
 ├── image_processor.py    # Image compression and format handling
-├── url_extractor.py      # URL detection in messages
+├── url_extractor.py      # Reads public web pages (read_link tool)
+├── assistant/            # Llumi's AI (see "AI Integration")
+├── rag/                  # Server-history index and search
 ├── cogs/                 # Discord command modules
 │   ├── base.py           # BaseCog - shared dependencies for all cogs
-│   ├── ai.py             # AICog - !ask, !predict commands
+│   ├── ai.py             # AICog - !ask, @mentions, replies, !aistats, !predict
 │   ├── economics.py      # EconomicsCog - !inflation, !trade, !gdp, !hdi
 │   ├── entertainment.py  # EntertainmentCog - !llumi, !artan, !on-this-day, !ditaezeze
 │   ├── network.py        # NetworkCog - !connections, !riekt-graph, !cluster, !echo-chamber
@@ -99,7 +102,7 @@ strofkabot/
     ├── data_processing.py# Data fetching and calculations
     ├── discord_helpers.py# Discord-specific utilities (leaderboards, etc.)
     ├── date_utils.py     # Date arithmetic helpers
-    ├── ask_helpers.py    # AI context preparation, message formatting
+    ├── ask_helpers.py    # Image/video-frame download for the AI, message splitting
     ├── nickname_loader.py# Custom nickname loading from YAML
     └── reaction_graph.py # Graph operations for network analysis
 ```
@@ -110,14 +113,14 @@ strofkabot/
 
 **Cogs**: `strofkabot/cogs/` - Domain-based command modules:
 - `base.py` - BaseCog with shared database, user_stats, and logger
-- `ai.py` - AICog: AI-powered commands (!ask, !predict)
+- `ai.py` - AICog: answers !ask, @mentions and replies to Llumi; !aistats; !predict
 - `economics.py` - EconomicsCog: Server economy analytics
 - `entertainment.py` - EntertainmentCog: Fun and historical content
 - `network.py` - NetworkCog: Social network analysis
 - `user_stats.py` - UserStatsCog: User engagement metrics
 
 **Background Tasks**: `strofkabot/tasks/update_tasks.py` - `BackgroundTaskManager` handles:
-- `update_db()` - Scans Discord history every 24 hours
+- `update_db()` - Scans Discord history at startup and daily at 04:00 UTC (stores messages older than a day), then indexes them for history search
 - `update_usernames()` - Updates username cache every 24 hours
 
 **Database Layer** (async SQLite via aiosqlite):
@@ -138,24 +141,26 @@ Single unified database (`db.sqlite3`) with mixin-based architecture in `strofka
 - Takes a `Database` instance, no direct SQL
 - Methods: `get_gdp_data()`, `get_hdi_data()`, `get_reaction_trade_data()`, `get_reaction_network_for_month()`
 
-**AI Integration**:
-- `openrouter_client.py` - Primary AI provider using free models (Gemini 3 Flash)
-- `gemini_client.py` - Fallback Google Gemini API client
-- `image_processor.py` - Image compression for AI vision
-- Automatic search/thinking detection with classifier model
+**AI Integration** (all through OpenRouter):
+- `assistant/core.py` - one model call per round with tools, at most 4 rounds / 60 s; in-character failure replies
+- `assistant/context.py` + `prompt.py` - what the model sees: the message, its reply chain, recent chat as labelled background; fixed persona prompt
+- `assistant/tools.py` - `server_history` (hybrid search), web search (OpenRouter server tool, fallback plugin), `read_link`
+- `assistant/usage.py` - every API call in the `ai_calls` table (tokens, cost); `!aistats`; once-a-day out-of-credits alert in #strofka-bot
+- `rag/search.py` - vector + full-text search fused with RRF; people/date/channel filters
+- `rag/maintenance.py`, `rag/evaluate.py` - index upkeep and search-quality check, run on the server
 
 **Utilities**: `strofkabot/utils/` package with specialized modules:
 - `visualization.py` - All plot generation (inflation, GDP, HDI, reaction matrix, clusters, activity heatmap)
 - `data_processing.py` - Data fetching via DAL, inflation calculations, clustering, hourly activity
 - `discord_helpers.py` - Leaderboard display, personal stats, most-liked rankings, `get_reply_info()`
 - `date_utils.py` - Month arithmetic with year boundary handling
-- `ask_helpers.py` - AI context preparation, message formatting
+- `ask_helpers.py` - Image/video-frame download for the AI, message splitting
 - `nickname_loader.py` - Custom nickname loading from YAML
 - `reaction_graph.py` - Graph operations for network analysis
 
 ### Data Flow
 
-1. Background task `update_db_task` scans Discord history every 24 hours
+1. Background task `update_db_task` scans Discord history at startup and daily at 04:00 UTC
 2. Messages go through `MessageFilter` (min 15 chars, no links/emojis/mentions)
 3. Stats aggregated in `user_stats_monthly` table, reactions tracked in `user_reactions_monthly`
 4. Commands call utility functions → utilities call DAL methods → visualizations generated with matplotlib/seaborn

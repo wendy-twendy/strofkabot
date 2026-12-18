@@ -69,7 +69,7 @@ python3 -m venv .venv
 cat > .env << EOF
 LLUMI_BOT_TOKEN=your_discord_token_here
 OPENROUTER_API_KEY=your_openrouter_key_here  # Optional, for AI features
-GEMINI_API_KEY=your_google_key_here          # Optional, AI fallback
+LLUMI_MODEL=google/gemini-4-neon             # Optional, chat model on OpenRouter
 EOF
 
 # Run the bot
@@ -122,11 +122,10 @@ strofkabot/
 ├── user_stats.py         # Business logic for user statistics
 ├── message_filter.py     # Message quality filtering
 ├── artan_quotes.py       # Quote data for !artan command
-├── openrouter_client.py  # OpenRouter API client (primary AI)
-├── gemini_client.py      # Google Gemini API client (AI fallback)
-├── image_processor.py    # Image compression for AI vision
-├── message_history_db.py # Message history database for AI context
-├── url_extractor.py      # URL detection in messages
+├── assistant/            # Llumi's AI: one model with tools (history, web, links)
+├── rag/                  # Server-history index and hybrid search
+├── image_processor.py    # Image compression
+├── url_extractor.py      # Reads public web pages for the read_link tool
 ├── cogs/                 # Discord command modules
 │   ├── base.py           # BaseCog - shared dependencies
 │   ├── ai.py             # AI commands (!ask, !predict)
