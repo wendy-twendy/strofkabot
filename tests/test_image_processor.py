@@ -322,3 +322,56 @@ class TestCompressImage:
 
         # Should still return something even if over limit
         assert result is not None
+
+
+async def test_resizes_off_event_loop(tmp_path):
+    import threading
+
+    processor = ImageProcessor()
+    buf = io.BytesIO()
+    Image.new("RGB", (960, 1920)).save(buf, "PNG")
+    processor._download = AsyncMock(return_value=buf.getvalue())
+    original = processor._compress_image
+
+    def check_thread(*args):
+        assert threading.current_thread() is not threading.main_thread()
+        return original(*args)
+
+    processor._compress_image = check_thread
+    path, _ = await processor.process_attachment("unused", 22, "photo.png", tmp_path)
+    with Image.open(path) as result:
+        assert result.size == (640, 1280)
+
+
+async def test_rejects_oversized_gif(tmp_path, caplog):
+    processor = ImageProcessor()
+    processor._download = AsyncMock(return_value=b"x" * (8 * 1024 * 1024 + 1))
+    assert await processor.process_attachment("unused", 42, "a.GIF", tmp_path) == (None, None)
+    assert not (tmp_path / "42.gif").exists()
+    assert "42" in caplog.text and "8388609" in caplog.text
+
+
+def test_recompress_dry_run_and_resume(tmp_path, capsys):
+    from scripts.recompress_attachments import main
+
+    subdir = tmp_path / "123"
+    subdir.mkdir()
+    paths = [subdir / "1.JPG", subdir / "2.png"]
+    for path in paths:
+        Image.new("RGB", (2560, 1280)).save(path)
+    original = [p.read_bytes() for p in paths]
+    assert main([str(tmp_path)]) == 0
+    estimate = capsys.readouterr().out
+    assert "2 files" in estimate
+    assert original == [p.read_bytes() for p in paths]
+    (subdir / "1.JPG.part").write_bytes(b"interrupted")
+    assert main([str(tmp_path), "--apply"]) == 0
+    savings = sum(len(data) - p.stat().st_size for data, p in zip(original, paths, strict=True))
+    assert f"{savings} bytes" in estimate
+    assert f"Saved {savings} bytes" in capsys.readouterr().out
+    assert not list(subdir.glob("*.part"))
+    for path, fmt in zip(paths, ["JPEG", "PNG"], strict=True):
+        with Image.open(path) as image:
+            assert image.format == fmt and image.size == (1280, 640)
+    assert main([str(tmp_path), "--apply"]) == 0
+    assert "0 files" in capsys.readouterr().out
