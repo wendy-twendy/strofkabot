@@ -67,10 +67,7 @@ async def test_sends_single_clean_link(cog):
 async def test_sends_multiple_clean_links(cog):
     message = MagicMock()
     message.author.bot = False
-    message.content = (
-        "https://example.com?fbclid=abc "
-        "https://youtube.com/watch?v=123&si=xyz"
-    )
+    message.content = "https://example.com?fbclid=abc https://youtube.com/watch?v=123&si=xyz"
     message.channel.send = AsyncMock()
 
     await cog.on_message(message)

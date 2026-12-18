@@ -1,6 +1,5 @@
 """Tests for the assistant media helpers and message splitting."""
 
-
 import pytest
 
 from strofkabot.utils.ask_helpers import is_image_attachment, split_response

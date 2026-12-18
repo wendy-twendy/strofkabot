@@ -676,7 +676,7 @@ class TestAttachmentOperations:
                 timestamp=datetime.datetime.now(),
                 reaction_count=i,
                 original_filename=f"file{i}.jpg",
-                local_path=f"{1000+i}/{i}.jpg",
+                local_path=f"{1000 + i}/{i}.jpg",
             )
             for i in range(1, 6)
         ]
@@ -765,7 +765,7 @@ class TestAttachmentOperations:
                 timestamp=datetime.datetime.now(),
                 reaction_count=i,
                 original_filename=f"file{i}.jpg",
-                local_path=f"{1000+i}/{i}.jpg",
+                local_path=f"{1000 + i}/{i}.jpg",
             )
             for i in range(1, 4)
         ]

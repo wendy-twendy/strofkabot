@@ -1,6 +1,7 @@
 """
 Shared pytest fixtures for Strofka Discord bot tests.
 """
+
 import datetime
 import logging
 from collections.abc import AsyncGenerator
@@ -15,6 +16,7 @@ from strofkabot.user_stats import UserStats
 # ============================================================================
 # Async Database Fixtures
 # ============================================================================
+
 
 @pytest.fixture
 def temp_db_path(tmp_path: Path) -> Path:
@@ -38,13 +40,15 @@ async def message_database(temp_db_path: Path) -> AsyncGenerator[Database, None]
 @pytest.fixture
 def mock_logger() -> logging.Logger:
     """Create a mock logger for testing."""
-    logger = logging.getLogger('test_logger')
+    logger = logging.getLogger("test_logger")
     logger.setLevel(logging.DEBUG)
     return logger
 
 
 @pytest.fixture
-async def user_stats_db(temp_db_path: Path, mock_logger: logging.Logger) -> AsyncGenerator[UserStats, None]:
+async def user_stats_db(
+    temp_db_path: Path, mock_logger: logging.Logger
+) -> AsyncGenerator[UserStats, None]:
     """
     Fixture providing an initialized UserStats instance.
 
@@ -71,7 +75,7 @@ async def populated_message_db(message_database: Database) -> Database:
             author_id=12345,
             reply_to_id=None,
             reply_to_author=None,
-            reply_to_content=None
+            reply_to_content=None,
         ),
         Message(
             id=2,
@@ -81,7 +85,7 @@ async def populated_message_db(message_database: Database) -> Database:
             author_id=67890,
             reply_to_id=1,
             reply_to_author="User12345",
-            reply_to_content="Hello, this is a test message"
+            reply_to_content="Hello, this is a test message",
         ),
         Message(
             id=3,
@@ -91,7 +95,7 @@ async def populated_message_db(message_database: Database) -> Database:
             author_id=12345,
             reply_to_id=None,
             reply_to_author=None,
-            reply_to_content=None
+            reply_to_content=None,
         ),
     ]
     await message_database.add_messages(sample_messages)
@@ -134,6 +138,7 @@ async def populated_user_stats(user_stats_db: UserStats) -> UserStats:
 # Synchronous Fixtures
 # ============================================================================
 
+
 @pytest.fixture
 def message_filter() -> MessageFilter:
     """Fixture to create an instance of MessageFilter."""
@@ -144,9 +149,27 @@ def message_filter() -> MessageFilter:
 def sample_monthly_data() -> list:
     """Sample monthly inflation data for testing (ascending order - correct)."""
     return [
-        {'year': 2024, 'month': 1, 'average_rpm': 2.0, 'total_reactions': 400, 'total_messages': 200},
-        {'year': 2024, 'month': 2, 'average_rpm': 2.3, 'total_reactions': 460, 'total_messages': 200},
-        {'year': 2024, 'month': 3, 'average_rpm': 2.5, 'total_reactions': 500, 'total_messages': 200},
+        {
+            "year": 2024,
+            "month": 1,
+            "average_rpm": 2.0,
+            "total_reactions": 400,
+            "total_messages": 200,
+        },
+        {
+            "year": 2024,
+            "month": 2,
+            "average_rpm": 2.3,
+            "total_reactions": 460,
+            "total_messages": 200,
+        },
+        {
+            "year": 2024,
+            "month": 3,
+            "average_rpm": 2.5,
+            "total_reactions": 500,
+            "total_messages": 200,
+        },
     ]
 
 
@@ -158,9 +181,27 @@ def sample_monthly_data_descending() -> list:
     causing inflation percentages to have inverted signs.
     """
     return [
-        {'year': 2024, 'month': 3, 'average_rpm': 2.5, 'total_reactions': 500, 'total_messages': 200},
-        {'year': 2024, 'month': 2, 'average_rpm': 2.3, 'total_reactions': 460, 'total_messages': 200},
-        {'year': 2024, 'month': 1, 'average_rpm': 2.0, 'total_reactions': 400, 'total_messages': 200},
+        {
+            "year": 2024,
+            "month": 3,
+            "average_rpm": 2.5,
+            "total_reactions": 500,
+            "total_messages": 200,
+        },
+        {
+            "year": 2024,
+            "month": 2,
+            "average_rpm": 2.3,
+            "total_reactions": 460,
+            "total_messages": 200,
+        },
+        {
+            "year": 2024,
+            "month": 1,
+            "average_rpm": 2.0,
+            "total_reactions": 400,
+            "total_messages": 200,
+        },
     ]
 
 
@@ -168,9 +209,9 @@ def sample_monthly_data_descending() -> list:
 def sample_yearly_data() -> list:
     """Sample yearly inflation data for testing."""
     return [
-        {'year': 2022, 'average_rpm': 1.8, 'total_reactions': 3600, 'total_messages': 2000},
-        {'year': 2023, 'average_rpm': 2.0, 'total_reactions': 4000, 'total_messages': 2000},
-        {'year': 2024, 'average_rpm': 2.5, 'total_reactions': 5000, 'total_messages': 2000},
+        {"year": 2022, "average_rpm": 1.8, "total_reactions": 3600, "total_messages": 2000},
+        {"year": 2023, "average_rpm": 2.0, "total_reactions": 4000, "total_messages": 2000},
+        {"year": 2024, "average_rpm": 2.5, "total_reactions": 5000, "total_messages": 2000},
     ]
 
 
@@ -178,9 +219,9 @@ def sample_yearly_data() -> list:
 def sample_gdp_data() -> list:
     """Sample GDP data for testing plots."""
     return [
-        {'year': 2024, 'month': 3, 'total_messages': 1500},
-        {'year': 2024, 'month': 2, 'total_messages': 1200},
-        {'year': 2024, 'month': 1, 'total_messages': 1100},
+        {"year": 2024, "month": 3, "total_messages": 1500},
+        {"year": 2024, "month": 2, "total_messages": 1200},
+        {"year": 2024, "month": 1, "total_messages": 1100},
     ]
 
 
@@ -188,7 +229,7 @@ def sample_gdp_data() -> list:
 def sample_hdi_data() -> list:
     """Sample HDI data for testing plots."""
     return [
-        {'year': 2024, 'month': 3, 'quality_count': 150, 'total_count': 1500, 'hdi_ratio': 0.10},
-        {'year': 2024, 'month': 2, 'quality_count': 108, 'total_count': 1200, 'hdi_ratio': 0.09},
-        {'year': 2024, 'month': 1, 'quality_count': 88, 'total_count': 1100, 'hdi_ratio': 0.08},
+        {"year": 2024, "month": 3, "quality_count": 150, "total_count": 1500, "hdi_ratio": 0.10},
+        {"year": 2024, "month": 2, "quality_count": 108, "total_count": 1200, "hdi_ratio": 0.09},
+        {"year": 2024, "month": 1, "quality_count": 88, "total_count": 1100, "hdi_ratio": 0.08},
     ]
