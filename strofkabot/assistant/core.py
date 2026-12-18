@@ -32,6 +32,8 @@ FAILURE_REPLIES = {
 
 _TRANSCRIPT_PREFIX_RE = re.compile(r"^\s*(?:\[[^\]]{1,40}\]\s*)?Llumi\s*:\s*", re.IGNORECASE)
 _BLOCK_TAG_RE = re.compile(r"</?(?:message_to_answer|reply_chain|recent_chat)[^>]*>")
+# Numbered citation links some models add after web search: "[[1]](https://...)".
+_CITATION_RE = re.compile(r"\s*\[\[\d+\]\]\((https?://[^)\s]+)\)")
 
 
 @dataclass
@@ -64,7 +66,14 @@ def _short_error(exc: BaseException) -> str:
 def clean_reply(text: str) -> str:
     text = _BLOCK_TAG_RE.sub("", text or "")
     text = _TRANSCRIPT_PREFIX_RE.sub("", text, count=1)
+    text = _CITATION_RE.sub(lambda m: _citation(m, text), text)
     return text.strip()
+
+
+def _citation(match: re.Match, text: str) -> str:
+    """Drop a numbered citation whose link is already in the reply; else keep the bare link."""
+    url = match.group(1)
+    return "" if text.count(url) > 1 else f" {url}"
 
 
 def _assistant_turn(message) -> dict:

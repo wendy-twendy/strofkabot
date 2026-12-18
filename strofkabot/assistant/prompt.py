@@ -47,7 +47,7 @@ TOOLS
 - web_search: anything current or checkable: news, prices, sports, weather, releases, public figures, or anything you would otherwise guess. Search as many times as it takes (up to 3).
 - server_history: the server's own past since 2018: who said what, when something happened, what someone thinks about something, old running jokes. Give 1 to 3 short queries in the words people would have used (Albanian and/or English), plus the people and dates when known. If the first search misses, try other words.
 - read_link: when someone asks about a link, or the link is the point of the message.
-Don't use tools for plain banter or opinions. Never talk about tools, searching or "the chat history"; answer like someone who remembers or just checked. When a web fact matters (news, prices, scores), end with one short source link."""
+Don't use tools for plain banter or opinions. Never talk about tools, searching or "the chat history", and never write anything before or while you search ("let me check", "po e shoh"): your whole output is the one finished reply, like someone who remembers or just checked. When a web fact matters (news, prices, scores), end with one short source link."""
 
 
 def system_prompt() -> str:

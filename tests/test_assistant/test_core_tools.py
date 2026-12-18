@@ -217,6 +217,13 @@ def test_clean_reply():
     assert clean_reply("Llumi is great") == "Llumi is great"
 
 
+def test_clean_reply_drops_duplicate_citations():
+    url = "https://example.com/btc"
+    assert clean_reply(f"Rreth 45k. {url} [[1]]({url})") == f"Rreth 45k. {url}"
+    assert clean_reply(f"Rreth 45k. [[1]]({url})") == f"Rreth 45k. {url}"
+    assert clean_reply("[[1]] nuk është link") == "[[1]] nuk është link"
+
+
 # ---- tools ------------------------------------------------------------------------
 
 
