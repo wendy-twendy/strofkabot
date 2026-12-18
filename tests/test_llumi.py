@@ -104,7 +104,11 @@ class TestCogUnload:
             MockTaskManager.return_value = mock_task_manager
 
             cog = LlumiBot(bot, db, user_stats, None, None, logger)
+            jobs = [MagicMock() for _ in range(3)]
+            cog.update_db_task, cog.update_usernames_task, cog.check_predictions_task = jobs
             await cog.cog_unload()
+            for job in jobs:
+                job.cancel.assert_called_once()
 
             mock_task_manager.close.assert_called_once()
 

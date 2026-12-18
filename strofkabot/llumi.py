@@ -7,6 +7,11 @@ import os
 import signal
 import sys
 
+# PID 1 ignores unhandled SIGTERM, including during heavy module imports.
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+
 import discord
 from discord.ext import commands, tasks
 from dotenv import load_dotenv
@@ -104,6 +109,8 @@ class LlumiBot(commands.Cog):
 
     async def cog_unload(self):
         """Clean up resources when cog is unloaded."""
+        for job in (self.update_db_task, self.update_usernames_task, self.check_predictions_task):
+            job.cancel()
         await self.task_manager.close()
 
     @commands.Cog.listener()
@@ -175,9 +182,10 @@ async def main():
     logger.info("Starting LlumiBot...")
     logger.info(f"Database file location: {DATABASE_FILE_LOCATION}")
 
-    if not os.getenv("LLUMI_BOT_TOKEN"):
+    token = os.getenv("LLUMI_BOT_TOKEN")
+    if not token:
         logger.error("LLUMI_BOT_TOKEN not found in environment variables.")
-        return
+        return 1
 
     intents = discord.Intents.default()
     intents.message_content = True
@@ -186,56 +194,59 @@ async def main():
     bot = commands.Bot(command_prefix="!", intents=intents)
 
     db = Database(DATABASE_FILE_LOCATION)
-    user_stats = UserStats(db)
-    memory_store = MemoryStore(MEMORIES_DIR)
+    loop = asyncio.get_running_loop()
+    runner = asyncio.current_task()
+    stopping = False
+
+    def stop(sig):
+        nonlocal stopping
+        if not stopping:
+            stopping = True
+            logger.info("Stopping bot on %s", sig.name)
+            runner.cancel()
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, stop, sig)
 
     try:
-        artan_quotes = ArtanQuotes(ARTAN_QUOTES_PATH)
-        logger.info("Artan quotes initialized successfully.")
-    except ValueError as error:
-        logger.error(f"Error during the initialization of Artan quotes: {error}")
-        artan_quotes = None
+        user_stats = UserStats(db)
+        memory_store = MemoryStore(MEMORIES_DIR)
 
-    await bot.add_cog(LlumiBot(bot, db, user_stats, artan_quotes, memory_store, logger))
+        try:
+            artan_quotes = ArtanQuotes(ARTAN_QUOTES_PATH)
+            logger.info("Artan quotes initialized successfully.")
+        except ValueError as error:
+            logger.error(f"Error during the initialization of Artan quotes: {error}")
+            artan_quotes = None
 
-    token = os.getenv("LLUMI_BOT_TOKEN")
-    shutdown_event = asyncio.Event()
-
-    async def shutdown(signal_received=None):
-        if shutdown_event.is_set():
-            return
-        shutdown_event.set()
-
-        if signal_received:
-            logger.info(f"Received exit signal {signal_received}...")
-        logger.info("Closing the bot...")
-        await bot.close()
-        await db.close()
-        logger.info("Bot shutdown gracefully.")
-
-    def signal_handler(sig, frame):
-        asyncio.create_task(shutdown(sig))
-
-    try:
-        loop = asyncio.get_running_loop()
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            loop.add_signal_handler(sig, lambda s=sig: signal_handler(s, None))
+        await bot.add_cog(LlumiBot(bot, db, user_stats, artan_quotes, memory_store, logger))
 
         await bot.start(token)
-    except KeyboardInterrupt:
-        logger.info("Received keyboard interrupt. Shutting down...")
-    except Exception:
-        logger.exception("Failed to run the bot.")
+    except asyncio.CancelledError:
+        if not stopping:
+            raise
+    except Exception as error:
+        logger.error("Bot startup or connection failed (%s)", type(error).__name__)
+        return 1
     finally:
-        await shutdown()
-        pending_tasks = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
-        await asyncio.gather(*pending_tasks, return_exceptions=True)
+        stopping = True
+        for resource, close in (("bot", bot.close), ("database", db.close)):
+            try:
+                async with asyncio.timeout(1.5):
+                    await close()
+            except Exception as error:
+                logger.error("Closing %s failed (%s)", resource, type(error).__name__)
+        pending = asyncio.all_tasks() - {runner}
+        for task in pending:
+            task.cancel()
+        if pending:
+            _, remaining = await asyncio.wait(pending, timeout=1)
+            if remaining:
+                logger.warning("Shutdown timed out cancelling %d tasks", len(remaining))
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.remove_signal_handler(sig)
+    return 0
 
 
 if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        print("Program interrupted by user. Exiting...")
-    finally:
-        sys.exit(0)
+    sys.exit(asyncio.run(main()))
