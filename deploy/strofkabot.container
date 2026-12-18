@@ -1,0 +1,22 @@
+[Unit]
+Description=Strofka Discord Bot
+
+[Container]
+Image=localhost/strofkabot
+ContainerName=strofkabot
+EnvironmentFile=/home/endi/strofkabot/.env
+Volume=/home/endi/strofkabot/data:/app/data:Z
+AutoUpdate=local
+StopTimeout=30
+PodmanArgs=--memory=3g
+
+[Service]
+Restart=always
+RestartSec=30
+RestartSteps=6
+RestartMaxDelaySec=600
+TimeoutStartSec=300
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target
