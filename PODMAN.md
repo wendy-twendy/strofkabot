@@ -5,7 +5,7 @@ The bot runs as a rootless Podman container managed by systemd via Quadlet.
 ## Files
 
 - `Containerfile` - Container image definition
-- `strofkabot.container` - Quadlet unit file (installed to `~/.config/containers/systemd/`)
+- `deploy/strofkabot.container` - Quadlet unit file (installed to `~/.config/containers/systemd/`)
 - `.containerignore` - Files excluded from the image
 
 ## Commands
@@ -42,9 +42,10 @@ podman run -it --rm --env-file .env -v ./data:/app/data:Z strofkabot
 podman run -it --rm --env-file .env -v ./data:/app/data:Z strofkabot python strofkabot/llumi.py --log-level DEBUG
 ```
 
-### Reinstall Quadlet (after editing strofkabot.container)
+### Install or update the Quadlet (systemd 254+)
 ```bash
-cp strofkabot.container ~/.config/containers/systemd/
+mkdir -p ~/.config/containers/systemd
+cp deploy/strofkabot.container ~/.config/containers/systemd/
 systemctl --user daemon-reload
 systemctl --user restart strofkabot
 ```
@@ -57,7 +58,7 @@ podman build -t strofkabot .
 
 # Create quadlet directory and install
 mkdir -p ~/.config/containers/systemd
-cp strofkabot.container ~/.config/containers/systemd/
+cp deploy/strofkabot.container ~/.config/containers/systemd/
 
 # Enable user services to run without login
 loginctl enable-linger $USER
