@@ -145,6 +145,8 @@ async def test_round_limit_forces_final_answer():
     result = await assistant(client, []).answer(ctx(), MEMBERS, request_id="r3")
     assert result.text == "ok fine"
     assert [c["tool_choice"] for c in comp.calls] == ["auto", "auto", "none"]
+    assert "No more searches" in comp.calls[-1]["messages"][-1]["content"]
+    assert all("No more searches" not in str(c["messages"]) for c in comp.calls[:2])
 
 
 async def test_no_credits_is_in_character():
@@ -276,6 +278,27 @@ async def test_history_nothing_found_and_unavailable():
     assert out == "No matching conversations found."
     out = await runner(None).run("server_history", '{"queries": ["x"]}')
     assert "not available" in out
+
+
+async def test_history_search_mode_is_text_unless_configured():
+    class ModeHistory(FakeHistory):
+        async def search(self, queries, filters=None, k=8, request_id=None, **kw):
+            self.modes = [*getattr(self, "modes", []), kw.get("mode")]
+            return [hit()]
+
+    history = ModeHistory()
+    await runner(history).run("server_history", '{"queries": ["byrek"]}')
+    assert history.modes == ["text"]
+
+    loop_call = completion(
+        None, [tool_call("t", "server_history", {"queries": ["byrek"]})], finish="tool_calls"
+    )
+    client, _ = fake_client([loop_call, completion("ok")])
+    history = ModeHistory()
+    await assistant(client, [], history=history, history_mode="hybrid").answer(
+        ctx(), MEMBERS, request_id="rm"
+    )
+    assert history.modes == ["hybrid"]
 
 
 async def test_bad_tool_calls_return_errors_not_exceptions():

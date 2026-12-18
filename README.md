@@ -70,6 +70,7 @@ cat > .env << EOF
 LLUMI_BOT_TOKEN=your_discord_token_here
 OPENROUTER_API_KEY=your_openrouter_key_here  # Optional, for AI features
 LLUMI_MODEL=google/gemini-4-neon             # Optional, chat model on OpenRouter
+# LLUMI_HISTORY_SEARCH=hybrid                 # Optional, add meaning search (default: text)
 EOF
 
 # Run the bot
@@ -123,7 +124,7 @@ strofkabot/
 ├── message_filter.py     # Message quality filtering
 ├── artan_quotes.py       # Quote data for !artan command
 ├── assistant/            # Llumi's AI: one model with tools (history, web, links)
-├── rag/                  # Server-history index and hybrid search
+├── rag/                  # Server-history index and search (words; meaning optional)
 ├── image_processor.py    # Image compression
 ├── url_extractor.py      # Reads public web pages for the read_link tool
 ├── cogs/                 # Discord command modules

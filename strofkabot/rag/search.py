@@ -39,11 +39,18 @@ SELECT_COLUMNS = [
     "participant_ids",
 ]
 RRF_K = 60
+# Meaning (vector) lists count half in the fusion. At equal weight they pulled good
+# word matches down: on the 150-question check, top-8 found was 60.7% at weight 1,
+# 70.7% at 0.5 and 68.0% for words alone (both phrasings, 2026-12-18).
+SOURCE_WEIGHTS = {"vector": 0.5}
 # How many candidates each single search contributes before fusion.
 CANDIDATES_PER_LIST = 40
-# Vector index search settings (only used once a vector index exists).
-NPROBES = 40
-REFINE_FACTOR = 5
+# Vector index search settings (only used once a vector index exists). Measured on
+# the server's 150-question search check (2026-12-18): 40/5 found the right
+# conversation in the top 8 for 60% of questions, 150/30 for 62.7% at ~0.15 s;
+# probing every partition gained nothing more.
+NPROBES = 150
+REFINE_FACTOR = 30
 # A conversation that starts within this many minutes of the previous one in the
 # same channel is treated as its continuation (the grouper splits at 10 min gaps).
 CONTINUATION_GAP = datetime.timedelta(minutes=15)
@@ -132,7 +139,8 @@ def rrf_fuse(ranked_lists: list[tuple[str, list[dict]]], k: int = RRF_K) -> list
     for source, result in ranked_lists:
         for rank, row in enumerate(result):
             cid = row["id"]
-            scores[cid] = scores.get(cid, 0.0) + 1.0 / (k + rank + 1)
+            weight = SOURCE_WEIGHTS.get(source, 1.0)
+            scores[cid] = scores.get(cid, 0.0) + weight / (k + rank + 1)
             rows.setdefault(cid, row)
             sources.setdefault(cid, set()).add(source)
     ordered = sorted(scores, key=lambda cid: scores[cid], reverse=True)

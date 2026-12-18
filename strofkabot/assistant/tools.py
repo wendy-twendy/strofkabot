@@ -27,10 +27,12 @@ SERVER_HISTORY_SPEC = {
     "function": {
         "name": "server_history",
         "description": (
-            "Search the Strofka server's message history (2018 to about an hour ago). "
-            "Finds past conversations by meaning and by exact words, names and nicknames. "
-            "Use for: who said what, when something happened, what a member thinks about "
-            "something, old jokes and events on the server."
+            "Search the Strofka server's message history, from 2018 until a day or two ago. "
+            "It matches words, names and nicknames (accents and case don't matter), not "
+            "meaning: search with the words people would actually have typed, and if a "
+            "search misses, try other words, spellings or slang. Use for: who said what, "
+            "when something happened, what a member thinks about something, old jokes and "
+            "events on the server."
         ),
         "parameters": {
             "type": "object",
@@ -41,8 +43,8 @@ SERVER_HISTORY_SPEC = {
                     "minItems": 1,
                     "maxItems": 3,
                     "description": (
-                        "1-3 short search phrasings in the words people would have used, "
-                        "e.g. one Albanian and one English, or a topic plus key slang."
+                        "1-3 short searches in the words people would have typed, e.g. one "
+                        "Albanian and one English, or a topic plus key slang."
                     ),
                 },
                 "people": {
@@ -170,6 +172,7 @@ class ToolRunner:
         snippet_chars: int,
         web_engine: str,
         timeout: float,
+        history_mode: str = "text",
     ):
         self.history = history
         self.members = members
@@ -178,6 +181,7 @@ class ToolRunner:
         self.on_usage = on_usage
         self.request_id = request_id
         self.history_k = history_k
+        self.history_mode = history_mode
         self.snippet_chars = snippet_chars
         self.web_engine = web_engine
         self.timeout = timeout
@@ -256,7 +260,7 @@ class ToolRunner:
             people=ids, after=_parse_date(after), before=_parse_date(before), channel=channel
         )
         hits = await self.history.search(
-            queries, filters, k=self.history_k, request_id=self.request_id
+            queries, filters, k=self.history_k, mode=self.history_mode, request_id=self.request_id
         )
         if not hits and (ids or filters.after or filters.before or filters.channel):
             notes.append("Nothing matched with those filters; these results ignore them.")
@@ -265,6 +269,7 @@ class ToolRunner:
                 queries + ([" ".join(names)] if names else []),
                 None,
                 k=self.history_k,
+                mode=self.history_mode,
                 request_id=self.request_id,
             )
         if not hits:

@@ -33,6 +33,12 @@ FAILURE_REPLIES = {
 _TRANSCRIPT_PREFIX_RE = re.compile(r"^\s*(?:\[[^\]]{1,40}\]\s*)?Llumi\s*:\s*", re.IGNORECASE)
 _BLOCK_TAG_RE = re.compile(r"</?(?:message_to_answer|reply_chain|recent_chat)[^>]*>")
 # Numbered citation links some models add after web search: "[[1]](https://...)".
+# Sent before the last round: tool_choice "none" alone is not always obeyed, and a
+# model that keeps calling tools would leave the member with no reply.
+FINAL_ROUND_NOTE = (
+    "[note from the bot, not a member] No more searches or tools are possible. "
+    "Reply now with what you found; if you didn't find it, say so briefly in character."
+)
 _CITATION_RE = re.compile(r"\s*\[\[\d+\]\]\((https?://[^)\s]+)\)")
 
 
@@ -119,6 +125,7 @@ class Assistant:
         web_engine: str = "native",
         web_max_uses: int = 3,
         history_k: int = 8,
+        history_mode: str = "text",
         snippet_chars: int = 1800,
     ):
         self.client = client
@@ -134,6 +141,7 @@ class Assistant:
         self.web_engine = web_engine
         self.web_max_uses = web_max_uses
         self.history_k = history_k
+        self.history_mode = history_mode
         self.snippet_chars = snippet_chars
 
     def _record(self, record: CallRecord) -> None:
@@ -160,6 +168,7 @@ class Assistant:
             on_usage=self._record,
             request_id=request_id,
             history_k=self.history_k,
+            history_mode=self.history_mode,
             snippet_chars=self.snippet_chars,
             web_engine=self.web_engine,
             timeout=self.tool_timeout,
@@ -267,6 +276,8 @@ class Assistant:
         rounds = 0
         while True:
             final = rounds >= self.max_tool_rounds
+            if final and messages[-1].get("content") != FINAL_ROUND_NOTE:
+                messages.append({"role": "user", "content": FINAL_ROUND_NOTE})
             tools = tool_specs(
                 self.web_mode, self.web_engine, self.web_max_uses, self.history is not None
             )

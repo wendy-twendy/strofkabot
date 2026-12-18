@@ -172,10 +172,11 @@ def test_build_where_people_dates_channel():
     assert build_where(SearchFilters()) is None
 
 
-def test_rrf_rewards_agreement():
+def test_rrf_rewards_agreement_and_favours_words():
     a, b, c = ({"id": x, "participant_ids": ""} for x in "abc")
     hits = rrf_fuse([("vector", [a, b]), ("text", [b, c])])
-    assert [h.chunk_id for h in hits] == ["b", "a", "c"]
+    # b is in both lists; a text-only match (c) outranks a meaning-only match (a).
+    assert [h.chunk_id for h in hits] == ["b", "c", "a"]
     assert hits[0].matched_by == {"vector", "text"}
 
 

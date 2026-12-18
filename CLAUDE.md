@@ -59,6 +59,7 @@ The bot requires the following in a `.env` file at the project root:
 - `LLUMI_BOT_TOKEN` - Discord bot token (required)
 - `OPENROUTER_API_KEY` - OpenRouter API key (optional, for AI features)
 - `LLUMI_MODEL` - chat model on OpenRouter (optional, default in `config.py`)
+- `LLUMI_HISTORY_SEARCH` - `text` (default) or `hybrid` (adds embedding search at half weight)
 
 ## Architecture
 
@@ -144,7 +145,7 @@ Single unified database (`db.sqlite3`) with mixin-based architecture in `strofka
 **AI Integration** (all through OpenRouter):
 - `assistant/core.py` - one model call per round with tools, at most 4 rounds / 60 s; in-character failure replies
 - `assistant/context.py` + `prompt.py` - what the model sees: the message, its reply chain, recent chat as labelled background; fixed persona prompt
-- `assistant/tools.py` - `server_history` (hybrid search), web search (OpenRouter server tool, fallback plugin), `read_link`
+- `assistant/tools.py` - `server_history` (word search; the model retries itself; `hybrid` optional), web search (OpenRouter server tool, fallback plugin), `read_link`
 - `assistant/usage.py` - every API call in the `ai_calls` table (tokens, cost); `!aistats`; once-a-day out-of-credits alert in #strofka-bot
 - `rag/search.py` - vector + full-text search fused with RRF; people/date/channel filters
 - `rag/maintenance.py`, `rag/evaluate.py` - index upkeep and search-quality check, run on the server

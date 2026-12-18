@@ -19,6 +19,7 @@ from strofkabot.config import (
     ASSISTANT_TIMEOUT_SECONDS,
     ASSISTANT_TOOL_TIMEOUT_SECONDS,
     HISTORY_SEARCH_K,
+    HISTORY_SEARCH_MODE,
     HISTORY_SNIPPET_CHARS,
     OPENROUTER_BASE_URL,
     WEB_SEARCH_ENGINE,
@@ -73,12 +74,13 @@ def build_ai(db_path: Path, store_dir: Path, logger: logging.Logger) -> AIParts:
         web_engine=WEB_SEARCH_ENGINE,
         web_max_uses=WEB_SEARCH_MAX_USES,
         history_k=HISTORY_SEARCH_K,
+        history_mode=HISTORY_SEARCH_MODE,
         snippet_chars=HISTORY_SNIPPET_CHARS,
     )
     logger.info(
         "AI assistant ready: model=%s web=%s history=%s",
         ASSISTANT_MODEL,
         WEB_SEARCH_MODE,
-        history is not None,
+        HISTORY_SEARCH_MODE if history is not None else "off",
     )
     return AIParts(assistant=assistant, usage=usage, history=history)
