@@ -169,6 +169,12 @@ docs/
 # Project database files
 data/*.db
 data/*.sqlite3
+# SQLite write-ahead log files (the bot uses WAL mode)
+data/*.sqlite3-wal
+data/*.sqlite3-shm
+# Model test and search check results (stay on the server)
+data/bakeoff/
+data/search_eval/
 data/*.json
 data/attachments/
 data/memories/
