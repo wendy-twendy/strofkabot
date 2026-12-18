@@ -166,3 +166,11 @@ async def test_invalid_token_fatal(runtime, caplog):
     bot.login.assert_awaited_once()
     bot.connect.assert_not_awaited()
     assert "sensitive" not in caplog.text
+
+
+async def test_bot_disables_replayed_mentions(runtime):
+    from strofkabot.llumi import main
+
+    assert await main() == 0
+    mentions = runtime[0].call_args.kwargs["allowed_mentions"]
+    assert mentions.to_dict() == {"parse": [], "replied_user": True}

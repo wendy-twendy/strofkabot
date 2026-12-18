@@ -226,7 +226,13 @@ async def main():
     intents.message_content = True
     intents.members = True
     intents.reactions = True
-    bot = commands.Bot(command_prefix="!", intents=intents)
+    bot = commands.Bot(
+        command_prefix="!",
+        intents=intents,
+        allowed_mentions=discord.AllowedMentions(
+            everyone=False, roles=False, users=False, replied_user=True
+        ),
+    )
 
     db = Database(DATABASE_FILE_LOCATION)
     loop = asyncio.get_running_loop()
