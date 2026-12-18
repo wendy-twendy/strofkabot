@@ -9,9 +9,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from openai import AsyncOpenAI
+
+from strofkabot.assistant.usage import CallRecord, usage_fields
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +40,11 @@ class OpenRouterEmbeddingClient:
     model = "google/gemini-embedding-001"
     dimension = 3072
 
-    def __init__(self, api_key: str | None = None):
+    def __init__(
+        self,
+        api_key: str | None = None,
+        on_usage: Callable[[CallRecord], None] | None = None,
+    ):
         """Initialize the embedding client.
 
         Args:
@@ -49,7 +57,7 @@ class OpenRouterEmbeddingClient:
         key = api_key or os.getenv("OPENROUTER_API_KEY")
         if not key:
             raise ValueError(
-                "OPENROUTER_API_KEY environment variable is not set " "and no api_key was provided"
+                "OPENROUTER_API_KEY environment variable is not set and no api_key was provided"
             )
 
         self._client = AsyncOpenAI(
@@ -57,6 +65,25 @@ class OpenRouterEmbeddingClient:
             api_key=key,
             timeout=60.0,
         )
+        self.on_usage = on_usage
+
+    def _report(self, kind: str, started: float, ok: bool, usage=None, error=None, request_id=None):
+        if self.on_usage is None:
+            return
+        try:
+            self.on_usage(
+                CallRecord(
+                    kind=kind,
+                    model=self.model,
+                    ok=ok,
+                    seconds=round(time.monotonic() - started, 3),
+                    error=error,
+                    request_id=request_id,
+                    **(usage_fields(usage) if usage is not None else {}),
+                )
+            )
+        except Exception:
+            logger.exception("usage callback failed for %s", kind)
 
     async def embed_texts(
         self,
@@ -98,16 +125,19 @@ class OpenRouterEmbeddingClient:
             async with semaphore:
                 last_error = None
                 for attempt in range(max_retries):
+                    started = time.monotonic()
                     try:
                         response = await self._client.embeddings.create(
                             model=self.model,
                             input=batch,
                         )
                         embeddings = [item.embedding for item in response.data]
+                        self._report("index_embedding", started, True, response.usage)
                         return (batch_idx, embeddings, None, response.usage.total_tokens)
 
                     except Exception as e:
                         last_error = str(e)
+                        self._report("index_embedding", started, False, error=_error_kind(e))
                         if attempt < max_retries - 1:
                             # Exponential backoff: delay * 2^attempt
                             delay = retry_delay * (2**attempt)
@@ -153,24 +183,23 @@ class OpenRouterEmbeddingClient:
             failed_indices=failed_indices,
         )
 
-    async def embed_query(self, query: str) -> list[float]:
-        """Generate embedding for a single query string.
+    async def embed_queries(
+        self, texts: list[str], *, request_id: str | None = None
+    ) -> list[list[float]]:
+        """Embed 1-3 search queries in one API call (raises on error)."""
+        started = time.monotonic()
+        try:
+            response = await self._client.embeddings.create(model=self.model, input=texts)
+        except Exception as e:
+            self._report(
+                "query_embedding", started, False, error=_error_kind(e), request_id=request_id
+            )
+            raise
+        self._report("query_embedding", started, True, response.usage, request_id=request_id)
+        return [item.embedding for item in sorted(response.data, key=lambda d: d.index)]
 
-        This is a convenience method for search queries.
-        Unlike embed_texts, it raises on error rather than
-        returning an error response.
 
-        Args:
-            query: The query text to embed.
-
-        Returns:
-            3072-dimensional embedding vector.
-
-        Raises:
-            Exception: If API call fails.
-        """
-        response = await self._client.embeddings.create(
-            model=self.model,
-            input=[query],
-        )
-        return response.data[0].embedding
+def _error_kind(exc: Exception) -> str:
+    """Short, content-free error label: HTTP status or exception class."""
+    status = getattr(exc, "status_code", None)
+    return f"http_{status}" if status else type(exc).__name__

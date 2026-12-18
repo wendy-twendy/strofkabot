@@ -1,19 +1,27 @@
-"""URL content extraction using Trafilatura."""
+"""Read web pages for the assistant's read_link tool; shared URL pattern.
+
+The bot runs on a home server, so pages are only fetched from public internet
+addresses: every hop (including redirects) must resolve to global IPs only.
+"""
+
+from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import re
-from functools import partial
-from urllib.parse import urlparse
+import socket
+from urllib.parse import urljoin, urlparse
 
+import aiohttp
 import trafilatura
 
 logger = logging.getLogger(__name__)
 
-# URL regex pattern - matches http/https URLs
+# URL regex pattern - matches http/https URLs (also used by url_cleaner)
 URL_PATTERN = re.compile(r'https?://[^\s<>"{}|\\^`\[\]]+', re.IGNORECASE)
 
-# Domains to skip (embeds handled by Discord or not useful to extract)
+# Sites whose pages have no readable article text.
 SKIP_DOMAINS = {
     "discord.com",
     "discord.gg",
@@ -26,108 +34,91 @@ SKIP_DOMAINS = {
     "youtu.be",
 }
 
-MAX_URL_CONTENT_LENGTH = 2000
-MAX_URLS_PER_MESSAGE = 3
+MAX_PAGE_BYTES = 3_000_000
+MAX_REDIRECTS = 5
+FETCH_TIMEOUT_SECONDS = 15
+_TEXT_TYPES = ("text/html", "application/xhtml+xml", "text/plain")
+_USER_AGENT = "Mozilla/5.0 (compatible; LlumiBot/2.0)"
 
 
-def _should_skip_url(url: str) -> bool:
-    """Check if URL domain should be skipped."""
+class LinkError(Exception):
+    """A page that can't or mustn't be read; the message is safe to show the model."""
+
+
+def _skipped(host: str) -> bool:
+    host = host.lower()
+    return any(host == d or host.endswith("." + d) for d in SKIP_DOMAINS)
+
+
+async def _check_public(host: str, port: int) -> None:
     try:
-        domain = urlparse(url).netloc.lower()
-        return any(skip in domain for skip in SKIP_DOMAINS)
-    except Exception:
-        return True
+        addresses = [ipaddress.ip_address(host.strip("[]"))]
+    except ValueError:
+        loop = asyncio.get_running_loop()
+        try:
+            infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except socket.gaierror as exc:
+            raise LinkError("that site doesn't exist (DNS lookup failed)") from exc
+        addresses = [ipaddress.ip_address(info[4][0].split("%")[0]) for info in infos]
+    if not addresses or not all(a.is_global for a in addresses):
+        raise LinkError("that address is not on the public internet")
 
 
-def _extract_url_content(url: str) -> str | None:
-    """Extract text content from a URL using Trafilatura.
+async def fetch_page_text(url: str, max_chars: int = 6000) -> str:
+    """Main text of a public web page, trimmed to max_chars. Raises LinkError."""
+    timeout = aiohttp.ClientTimeout(total=FETCH_TIMEOUT_SECONDS)
+    headers = {"User-Agent": _USER_AGENT}
+    async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
+        current = url
+        for _ in range(MAX_REDIRECTS + 1):
+            parts = urlparse(current)
+            if parts.scheme not in ("http", "https") or not parts.hostname:
+                raise LinkError("only http(s) links can be read")
+            if _skipped(parts.hostname):
+                raise LinkError("pages from that site have no readable text")
+            default_port = 443 if parts.scheme == "https" else 80
+            await _check_public(parts.hostname, parts.port or default_port)
+            async with session.get(current, allow_redirects=False) as response:
+                if response.status in (301, 302, 303, 307, 308):
+                    location = response.headers.get("Location")
+                    if not location:
+                        raise LinkError("the page redirects nowhere")
+                    current = urljoin(current, location)
+                    continue
+                if response.status != 200:
+                    raise LinkError(f"the site answered HTTP {response.status}")
+                ctype = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
+                if ctype and ctype not in _TEXT_TYPES:
+                    raise LinkError(f"that link is a {ctype} file, not a page")
+                chunks: list[bytes] = []
+                size = 0
+                async for chunk in response.content.iter_chunked(65536):
+                    chunks.append(chunk)
+                    size += len(chunk)
+                    if size >= MAX_PAGE_BYTES:
+                        break
+                body = b"".join(chunks)[:MAX_PAGE_BYTES]
+                try:
+                    page = body.decode(response.charset or "utf-8", "replace")
+                except LookupError:
+                    page = body.decode("utf-8", "replace")
+                break
+        else:
+            raise LinkError("too many redirects")
 
-    This is a sync function that should be run in an executor.
-    """
-    try:
-        downloaded = trafilatura.fetch_url(url)
-        if not downloaded:
-            return None
-
-        text = trafilatura.extract(
-            downloaded,
+    if ctype == "text/plain":
+        text = page
+    else:
+        text = await asyncio.to_thread(
+            trafilatura.extract,
+            page,
             include_comments=False,
             include_tables=True,
             no_fallback=False,
         )
-
-        if text:
-            # Truncate if too long
-            if len(text) > MAX_URL_CONTENT_LENGTH:
-                text = text[:MAX_URL_CONTENT_LENGTH] + "..."
-            logger.debug("Extracted %d chars from %s", len(text), url)
-            return text
-
-        return None
-
-    except Exception:
-        logger.warning("Failed to extract content from %s", url, exc_info=True)
-        return None
-
-
-async def extract_urls_from_messages(messages: list[dict]) -> dict[str, str]:
-    """Extract and fetch content from URLs in messages.
-
-    Args:
-        messages: List of context message dicts with 'content' field.
-
-    Returns:
-        Dict mapping URL to extracted text content.
-    """
-    url_contents: dict[str, str] = {}
-    urls_to_fetch: list[str] = []
-
-    # Collect all URLs from messages
-    for msg in messages:
-        content = msg.get("content", "")
-        urls = URL_PATTERN.findall(content)
-
-        for url in urls[:MAX_URLS_PER_MESSAGE]:
-            if url in url_contents or url in urls_to_fetch:
-                continue  # Already seen
-
-            if _should_skip_url(url):
-                continue
-
-            urls_to_fetch.append(url)
-
-    # Fetch URLs in parallel using thread pool
-    if urls_to_fetch:
-        loop = asyncio.get_event_loop()
-        tasks = [
-            loop.run_in_executor(None, partial(_extract_url_content, url)) for url in urls_to_fetch
-        ]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-
-        for url, result in zip(urls_to_fetch, results, strict=True):
-            if isinstance(result, str):
-                url_contents[url] = result
-
-    return url_contents
-
-
-def format_url_context(url_contents: dict[str, str]) -> str:
-    """Format extracted URL contents for the prompt.
-
-    Args:
-        url_contents: Dict mapping URL to extracted text content.
-
-    Returns:
-        Formatted XML string with URL contents, or empty string if none.
-    """
-    if not url_contents:
-        return ""
-
-    parts = ["<url_contents>"]
-    for url, content in url_contents.items():
-        parts.append(f'<url href="{url}">')
-        parts.append(content)
-        parts.append("</url>")
-    parts.append("</url_contents>")
-
-    return "\n".join(parts)
+    if not text or not text.strip():
+        raise LinkError("no readable text on that page")
+    text = text.strip()
+    if len(text) > max_chars:
+        text = text[:max_chars] + " [...]"
+    return text

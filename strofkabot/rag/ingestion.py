@@ -10,6 +10,7 @@ Handles:
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import gc
 import json
@@ -18,11 +19,9 @@ import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .bm25_index import BM25Index
 from .chunking.chunk_formatter import ChunkFormatter
 from .chunking.conversation_grouper import ConversationGrouper
 from .embeddings import OpenRouterEmbeddingClient
-from .metadata.extractor import MetadataExtractor
 from .vector_store import VectorStore
 
 logger = logging.getLogger(__name__)
@@ -38,7 +37,6 @@ class IngestionProgress:
     processed_chunks: int = 0
     embedded_chunks: int = 0
     metadata_extracted: int = 0
-    bm25_indexed: int = 0
     started_at: str | None = None
     last_updated: str | None = None
     status: str = "not_started"
@@ -55,7 +53,6 @@ class IngestionProgress:
             "processed_chunks": self.processed_chunks,
             "embedded_chunks": self.embedded_chunks,
             "metadata_extracted": self.metadata_extracted,
-            "bm25_indexed": self.bm25_indexed,
             "started_at": self.started_at,
             "last_updated": self.last_updated,
             "status": self.status,
@@ -70,6 +67,9 @@ class IngestionProgress:
         data = data.copy()
         data.setdefault("completed_periods", [])
         data.setdefault("current_period", None)
+        data.pop("bm25_indexed", None)  # field of the removed BM25 index
+        known = set(cls.__dataclass_fields__)
+        data = {k: v for k, v in data.items() if k in known}
         return cls(**data)
 
 
@@ -112,8 +112,8 @@ class IngestionPipeline:
         time_window_minutes: int = 30,
         merge_small_chunks: bool = True,
         embedding_batch_size: int = 50,
-        bm25_persist_path: Path | None = None,
         max_chunk_chars: int = 8000,
+        embedding_client: OpenRouterEmbeddingClient | None = None,
     ):
         self.db_path = db_path
         self.vector_store_dir = vector_store_dir
@@ -122,14 +122,13 @@ class IngestionPipeline:
         self.time_window_minutes = time_window_minutes
         self.merge_small_chunks = merge_small_chunks
         self.embedding_batch_size = embedding_batch_size
-        self.bm25_persist_path = bm25_persist_path or vector_store_dir / "bm25_index.pkl"
         self.max_chunk_chars = max_chunk_chars  # ~2000 tokens limit per chunk
 
         self.vector_store = VectorStore(
             persist_dir=vector_store_dir,
             collection_name="strofka_messages",
         )
-        self.embedding_client = OpenRouterEmbeddingClient()
+        self.embedding_client = embedding_client or OpenRouterEmbeddingClient()
         self.grouper = ConversationGrouper(time_window_minutes=time_window_minutes)
         self.formatter = ChunkFormatter(nicknames=nicknames)
 
@@ -438,48 +437,12 @@ class IngestionPipeline:
 
         return response.embeddings
 
-    async def extract_metadata(
-        self,
-        chunks: list,
-        extractor: MetadataExtractor,
-        on_progress: callable | None = None,
-    ) -> list[dict]:
-        """Extract LLM metadata for chunks.
-
-        Args:
-            chunks: List of chunks.
-            extractor: MetadataExtractor instance.
-            on_progress: Optional callback(processed, total) for progress.
-
-        Returns:
-            List of updated metadata dicts.
-        """
-        metadatas = [c.metadata.copy() for c in chunks]
-
-        for i, chunk in enumerate(chunks):
-            participants = chunk.metadata.get("participant_names", "").split(",")
-            result = await extractor.extract(chunk.formatted_text, participants)
-
-            if result.success and result.metadata:
-                flat = result.metadata.to_flat_strings()
-                metadatas[i] = {**metadatas[i], **flat}
-
-            if on_progress:
-                on_progress(i + 1, len(chunks))
-
-            self.progress.metadata_extracted = i + 1
-            if (i + 1) % 10 == 0:
-                self._save_progress()
-
-        return metadatas
-
     async def run(
         self,
         message_limit: int | None = None,
         channel_name: str | None = None,
         after_date: datetime.datetime | None = None,
         before_date: datetime.datetime | None = None,
-        extract_metadata: bool = False,
         clear_existing: bool = False,
         on_progress: callable | None = None,
         batch_days: int = 30,
@@ -499,7 +462,6 @@ class IngestionPipeline:
             channel_name: Filter by channel.
             after_date: Only process messages after this date.
             before_date: Only process messages before this date.
-            extract_metadata: Whether to extract LLM metadata.
             clear_existing: Clear existing vector store first.
             on_progress: Callback(stage, current, total) for progress.
             batch_days: Number of days to process per batch (default 30).
@@ -529,9 +491,6 @@ class IngestionPipeline:
             if clear_existing and not self.progress.completed_periods:
                 logger.info("Clearing existing vector store...")
                 self.vector_store.clear()
-                # Also clear BM25 index
-                if self.bm25_persist_path.exists():
-                    self.bm25_persist_path.unlink()
 
             # Generate time periods
             periods = self._generate_time_periods(min_date, max_date, batch_days)
@@ -588,11 +547,7 @@ class IngestionPipeline:
 
                 embeddings = await self.generate_embeddings(chunks)
 
-                # Optional metadata extraction
                 metadatas = [c.metadata for c in chunks]
-                if extract_metadata:
-                    extractor = MetadataExtractor()
-                    metadatas = await self.extract_metadata(chunks, extractor, on_progress)
 
                 # Save to vector store immediately
                 self.vector_store.add_chunks(
@@ -619,21 +574,11 @@ class IngestionPipeline:
                 del messages, chunks, embeddings, metadatas
                 gc.collect()
 
-            # Build BM25 index from all stored chunks
+            # Fold the new rows into the search indexes and compact small files
             if on_progress:
-                on_progress("bm25_indexing", 0, self.progress.embedded_chunks)
-            logger.info("Building BM25 index from stored chunks...")
-
-            all_docs = self.vector_store.get_all_documents()
-            if all_docs:
-                bm25_index = BM25Index()
-                # get_all_documents returns list of (chunk_id, document) tuples
-                chunk_ids = [doc[0] for doc in all_docs]
-                documents = [doc[1] for doc in all_docs]
-                bm25_index.build_index(chunk_ids=chunk_ids, documents=documents)
-                bm25_index.save(self.bm25_persist_path)
-                self.progress.bm25_indexed = len(all_docs)
-                logger.info(f"Built BM25 index with {len(all_docs):,} documents")
+                on_progress("indexing", 0, self.progress.embedded_chunks)
+            result = await asyncio.to_thread(self.vector_store.maintain)
+            logger.info("Search indexes updated: %s", result)
 
             self.progress.status = "completed"
             self.progress.current_period = None
@@ -687,55 +632,58 @@ class IngestionPipeline:
     async def ingest_since(
         self,
         after_timestamp: datetime.datetime,
+        settle: datetime.timedelta = datetime.timedelta(hours=1),
         on_progress: callable | None = None,
+        now: datetime.datetime | None = None,
     ) -> tuple[int, datetime.datetime | None]:
-        """Ingest messages added after a given timestamp.
+        """Index messages newer than after_timestamp whose conversation has settled.
 
-        This is for incremental updates - it only processes new messages
-        and skips BM25 index rebuilding for efficiency.
-
-        Args:
-            after_timestamp: Only process messages after this timestamp.
-            on_progress: Optional callback(stage, current, total) for progress.
+        Messages from the last `settle` period are left for the next run, so an hourly
+        run does not cut a live conversation in half. Database reads and chunking run
+        in a worker thread so the bot's event loop never blocks.
 
         Returns:
-            Tuple of (chunks_added, latest_timestamp).
-            latest_timestamp is None if no messages were processed.
+            (chunks_added, latest_timestamp_indexed); the timestamp is None when
+            nothing was indexed, and should be passed as after_timestamp next time.
         """
-        # Load new messages
-        messages = self.load_messages(after_date=after_timestamp)
-
-        if not messages:
-            logger.info(f"No new messages since {after_timestamp.isoformat()}")
+        cutoff = (now or datetime.datetime.now(datetime.UTC)) - settle
+        if after_timestamp.tzinfo is None:
+            after_timestamp = after_timestamp.replace(tzinfo=datetime.UTC)
+        if after_timestamp >= cutoff:
             return 0, None
 
-        logger.info(f"Processing {len(messages)} new messages since {after_timestamp.isoformat()}")
+        messages = await asyncio.to_thread(
+            self.load_messages, after_date=after_timestamp, before_date=cutoff
+        )
+        if not messages:
+            logger.info(
+                "No settled messages between %s and %s",
+                after_timestamp.isoformat(),
+                cutoff.isoformat(),
+            )
+            return 0, None
 
-        # Get the latest timestamp for tracking
         latest_timestamp = max(msg.timestamp for msg in messages)
-
-        # Create chunks
-        chunks = self.create_chunks(messages)
+        chunks = await asyncio.to_thread(self.create_chunks, messages)
         if not chunks:
-            logger.info("No chunks created from new messages")
+            logger.info("No chunks created from %d new messages", len(messages))
             return 0, latest_timestamp
 
-        # Generate embeddings
         if on_progress:
             on_progress("embedding", 0, len(chunks))
-
         embeddings = await self.generate_embeddings(chunks)
 
-        # Save to vector store (upsert handles duplicates)
-        self.vector_store.add_chunks(
-            chunk_ids=[c.chunk_id for c in chunks],
-            embeddings=embeddings,
-            documents=[c.formatted_text for c in chunks],
-            metadatas=[c.metadata for c in chunks],
+        await asyncio.to_thread(
+            self.vector_store.add_chunks,
+            [c.chunk_id for c in chunks],
+            embeddings,
+            [c.formatted_text for c in chunks],
+            [c.metadata for c in chunks],
         )
-
         logger.info(
-            f"Incremental ingestion complete: {len(chunks)} chunks from {len(messages)} messages"
+            "Indexed %d chunks from %d messages (up to %s)",
+            len(chunks),
+            len(messages),
+            latest_timestamp.isoformat(),
         )
-
         return len(chunks), latest_timestamp

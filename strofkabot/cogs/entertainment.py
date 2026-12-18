@@ -145,8 +145,7 @@ class EntertainmentCog(commands.Cog):
             if not past_years:
                 date_str = today.strftime("%B %d")
                 await ctx.send(
-                    f"No historical messages found for {date_str}. "
-                    "Check back as the archive grows!"
+                    f"No historical messages found for {date_str}. Check back as the archive grows!"
                 )
                 return
 

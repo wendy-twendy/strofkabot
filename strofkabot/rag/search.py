@@ -1,0 +1,398 @@
+"""Server-history search: meaning (vector) and exact words (full-text), fused.
+
+Every query runs two searches over the same LanceDB table:
+- a vector search on the conversation embedding (finds the same meaning in other words);
+- a full-text search on the stored conversation text (finds exact names, nicknames,
+  slang and rare words that meaning-search misses).
+The ranked lists from all queries are merged with reciprocal rank fusion (RRF).
+
+All LanceDB work is synchronous, so it runs in a worker thread: a search never
+blocks the bot's event loop.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import datetime
+import logging
+import re
+import threading
+import time
+import unicodedata
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Protocol
+
+import lancedb
+from lancedb.query import MatchQuery
+
+logger = logging.getLogger(__name__)
+
+TABLE_NAME = "strofka_messages"
+SELECT_COLUMNS = [
+    "id",
+    "document",
+    "channel_id",
+    "channel_name",
+    "start_time",
+    "end_time",
+    "participant_ids",
+]
+RRF_K = 60
+# How many candidates each single search contributes before fusion.
+CANDIDATES_PER_LIST = 40
+# Vector index search settings (only used once a vector index exists).
+NPROBES = 40
+REFINE_FACTOR = 5
+# A conversation that starts within this many minutes of the previous one in the
+# same channel is treated as its continuation (the grouper splits at 10 min gaps).
+CONTINUATION_GAP = datetime.timedelta(minutes=15)
+
+MENTION_RE = re.compile(r"<@!?(\d{15,21})>")
+_WORD_RE = re.compile(r"\w+", re.UNICODE)
+
+SEARCH_MODES = ("hybrid", "vector", "text")
+
+
+class QueryEmbedder(Protocol):
+    async def embed_queries(
+        self, texts: list[str], *, request_id: str | None = None
+    ) -> list[list[float]]: ...
+
+
+@dataclass
+class SearchFilters:
+    """Restrictions applied before ranking.
+
+    people: member ids; a conversation matches if the member took part in it OR was
+        @mentioned in it. Several people must all match.
+    after / before: dates on the conversation start (before is exclusive).
+    channel: case-insensitive part of the channel name.
+    """
+
+    people: list[int] = field(default_factory=list)
+    after: datetime.date | None = None
+    before: datetime.date | None = None
+    channel: str | None = None
+
+
+@dataclass
+class HistoryHit:
+    chunk_id: str
+    document: str
+    channel_id: int
+    channel_name: str
+    start_time: str
+    end_time: str
+    participant_ids: list[int]
+    score: float
+    matched_by: set[str] = field(default_factory=set)
+    previous_context: str | None = None
+
+
+def fold(text: str) -> str:
+    """Lower-case and strip accents (ë→e, ç→c) for matching."""
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    return "".join(c for c in decomposed if not unicodedata.combining(c))
+
+
+def _sql_quote(value: str) -> str:
+    return value.replace("'", "''")
+
+
+def build_where(filters: SearchFilters | None) -> str | None:
+    """Translate filters into a LanceDB SQL predicate."""
+    if filters is None:
+        return None
+    clauses: list[str] = []
+    for person in filters.people:
+        pid = int(person)
+        clauses.append(
+            f"((',' || participant_ids || ',') LIKE '%,{pid},%'"
+            f" OR document LIKE '%<@{pid}>%' OR document LIKE '%<@!{pid}>%')"
+        )
+    if filters.after:
+        clauses.append(f"start_time >= '{filters.after.isoformat()}'")
+    if filters.before:
+        clauses.append(f"start_time < '{filters.before.isoformat()}'")
+    if filters.channel:
+        clauses.append(f"lower(channel_name) LIKE '%{_sql_quote(filters.channel.lower())}%'")
+    return " AND ".join(clauses) or None
+
+
+def rrf_fuse(ranked_lists: list[tuple[str, list[dict]]], k: int = RRF_K) -> list[HistoryHit]:
+    """Merge ranked result lists with reciprocal rank fusion.
+
+    Args:
+        ranked_lists: (source name, rows best-first) pairs, e.g. ("vector", rows).
+    """
+    scores: dict[str, float] = {}
+    rows: dict[str, dict] = {}
+    sources: dict[str, set[str]] = {}
+    for source, result in ranked_lists:
+        for rank, row in enumerate(result):
+            cid = row["id"]
+            scores[cid] = scores.get(cid, 0.0) + 1.0 / (k + rank + 1)
+            rows.setdefault(cid, row)
+            sources.setdefault(cid, set()).add(source)
+    ordered = sorted(scores, key=lambda cid: scores[cid], reverse=True)
+    return [_to_hit(rows[cid], scores[cid], sources[cid]) for cid in ordered]
+
+
+def _to_hit(row: dict, score: float, matched_by: set[str]) -> HistoryHit:
+    ids = [int(p) for p in str(row.get("participant_ids") or "").split(",") if p.strip()]
+    return HistoryHit(
+        chunk_id=row["id"],
+        document=row.get("document") or "",
+        channel_id=int(row.get("channel_id") or 0),
+        channel_name=row.get("channel_name") or "",
+        start_time=row.get("start_time") or "",
+        end_time=row.get("end_time") or "",
+        participant_ids=ids,
+        score=score,
+        matched_by=set(matched_by),
+    )
+
+
+def focus_snippet(document: str, terms: list[str], max_chars: int = 1800) -> str:
+    """Trim a long conversation to the part that best matches the search terms.
+
+    Keeps the header lines (starting with "[") and the window of consecutive message
+    lines with the most term hits that fits in max_chars.
+    """
+    if len(document) <= max_chars:
+        return document
+    lines = document.split("\n")
+    header: list[str] = []
+    while lines and (lines[0].startswith("[") or not lines[0].strip()):
+        header.append(lines.pop(0))
+    budget = max_chars - sum(len(h) + 1 for h in header) - 4
+    folded_terms = {w for t in terms for w in _WORD_RE.findall(fold(t)) if len(w) > 2}
+    weights = [sum(1 for w in _WORD_RE.findall(fold(line)) if w in folded_terms) for line in lines]
+
+    best_start, best_end, best_score = 0, 0, -1
+    start, used, score = 0, 0, 0
+    for end, line in enumerate(lines):
+        used += len(line) + 1
+        score += weights[end]
+        while used > budget and start <= end:
+            used -= len(lines[start]) + 1
+            score -= weights[start]
+            start += 1
+        if score > best_score:
+            best_start, best_end, best_score = start, end + 1, score
+    window = lines[best_start:best_end]
+    out = [h for h in header if h.strip()]
+    if best_start > 0:
+        out.append("…")
+    out.extend(window)
+    if best_end < len(lines):
+        out.append("…")
+    return "\n".join(out)
+
+
+class HistorySearch:
+    """Hybrid search over the conversation-chunk table."""
+
+    def __init__(self, store_dir: Path, embedder: QueryEmbedder, table_name: str = TABLE_NAME):
+        self.store_dir = Path(store_dir)
+        self.embedder = embedder
+        self.table_name = table_name
+        self._table = None
+        self._has_vector_index = False
+        self._lock = threading.Lock()
+
+    # ---- table handling -------------------------------------------------
+
+    def _open(self):
+        with self._lock:
+            if self._table is None:
+                if not self.store_dir.exists():
+                    return None
+                db = lancedb.connect(str(self.store_dir))
+                try:
+                    self._table = db.open_table(self.table_name)
+                except (FileNotFoundError, ValueError):
+                    return None
+                self._has_vector_index = _has_index_on(self._table, "vector")
+            return self._table
+
+    def refresh(self) -> None:
+        """Pick up rows and indexes written since the table was opened."""
+        with self._lock:
+            if self._table is not None:
+                self._table.checkout_latest()
+                self._has_vector_index = _has_index_on(self._table, "vector")
+
+    def available(self) -> bool:
+        return self._open() is not None
+
+    # ---- search -----------------------------------------------------------
+
+    async def search(
+        self,
+        queries: list[str],
+        filters: SearchFilters | None = None,
+        k: int = 8,
+        mode: str = "hybrid",
+        expand: bool = True,
+        request_id: str | None = None,
+    ) -> list[HistoryHit]:
+        """Search the history with 1-3 phrasings of the same need.
+
+        Raises:
+            RuntimeError: if the history store is missing.
+            Exception: embedding API errors are passed through to the caller.
+        """
+        queries = [q.strip() for q in queries if q and q.strip()][:3]
+        if not queries:
+            return []
+        vectors: list[list[float]] = []
+        if mode in ("hybrid", "vector"):
+            vectors = await self.embedder.embed_queries(queries, request_id=request_id)
+        return await asyncio.to_thread(
+            self.search_with_vectors, queries, vectors, filters, k, mode, expand
+        )
+
+    def search_with_vectors(
+        self,
+        queries: list[str],
+        vectors: list[list[float]],
+        filters: SearchFilters | None = None,
+        k: int = 8,
+        mode: str = "hybrid",
+        expand: bool = True,
+        exact_vectors: bool = False,
+    ) -> list[HistoryHit]:
+        """Synchronous search with precomputed query vectors (used by evals too)."""
+        if mode not in SEARCH_MODES:
+            raise ValueError(f"unknown search mode {mode!r}")
+        table = self._open()
+        if table is None:
+            raise RuntimeError(f"history store not found in {self.store_dir}")
+        where = build_where(filters)
+        started = time.monotonic()
+        ranked: list[tuple[str, list[dict]]] = []
+        if mode in ("hybrid", "vector"):
+            for vector in vectors:
+                ranked.append(("vector", self._vector_rows(table, vector, where, exact_vectors)))
+        if mode in ("hybrid", "text"):
+            for query in queries:
+                ranked.append(("text", self._text_rows(table, query, where)))
+        hits = rrf_fuse(ranked)[:k]
+        if expand:
+            for hit in hits[:3]:
+                hit.previous_context = self._previous_context(table, hit)
+        logger.debug(
+            "history search mode=%s queries=%d filters=%s hits=%d in %.2fs",
+            mode,
+            len(queries),
+            where,
+            len(hits),
+            time.monotonic() - started,
+        )
+        return hits
+
+    def _vector_rows(self, table, vector, where, exact: bool) -> list[dict]:
+        query = (
+            table.search(vector, vector_column_name="vector")
+            .distance_type("cosine")
+            .limit(CANDIDATES_PER_LIST)
+            .select([*SELECT_COLUMNS, "_distance"])  # naming it avoids a lance warning per query
+        )
+        if where:
+            query = query.where(where, prefilter=True)
+        if exact:
+            query = query.bypass_vector_index()
+        elif self._has_vector_index:
+            query = query.nprobes(NPROBES).refine_factor(REFINE_FACTOR)
+        return query.to_list()
+
+    def _text_rows(self, table, text: str, where) -> list[dict]:
+        if not _WORD_RE.search(text):
+            return []
+        query = (
+            table.search(MatchQuery(text, "document"), query_type="fts")
+            .limit(CANDIDATES_PER_LIST)
+            .select([*SELECT_COLUMNS, "_score"])
+        )
+        if where:
+            query = query.where(where, prefilter=True)
+        try:
+            return query.to_list()
+        except Exception as exc:  # no FTS index yet, or a query the parser rejects
+            logger.warning("full-text search skipped (%s): %s", type(exc).__name__, exc)
+            return []
+
+    def _previous_context(self, table, hit: HistoryHit) -> str | None:
+        """Tail of the conversation just before this one, if it ran straight into it."""
+        try:
+            start = datetime.datetime.fromisoformat(hit.start_time)
+        except ValueError:
+            return None
+        earliest = (start - CONTINUATION_GAP).isoformat()
+        where = (
+            f"channel_id = {hit.channel_id} AND end_time <= '{hit.start_time}'"
+            f" AND end_time >= '{earliest}' AND id != '{_sql_quote(hit.chunk_id)}'"
+        )
+        try:
+            rows = table.search().where(where).select(["document", "end_time"]).limit(5).to_list()
+        except Exception as exc:
+            logger.warning("previous-context lookup failed for %s: %s", hit.chunk_id, exc)
+            return None
+        if not rows:
+            return None
+        doc = max(rows, key=lambda r: r["end_time"])["document"]
+        body = [line for line in doc.split("\n") if line and not line.startswith("[")]
+        return "\n".join(body[-4:])[-600:] or None
+
+
+def _has_index_on(table, column: str) -> bool:
+    try:
+        return any(column in list(idx.columns) for idx in table.list_indices())
+    except Exception as exc:
+        logger.warning("could not list indexes: %s", exc)
+        return False
+
+
+def ensure_indexes(
+    table,
+    *,
+    vector_index_type: str = "IVF_PQ",
+    min_rows_for_vector_index: int = 5000,
+) -> list[str]:
+    """Create the indexes search relies on, if missing. Returns what was created.
+
+    - full-text index on `document` (simple tokenizer, lower-case, accent folding,
+      no stemming: the text is Albanian/English slang);
+    - scalar indexes on `channel_id` and `start_time` (filters, previous context);
+    - vector index (cosine) once the table is big enough to need one.
+    """
+    created: list[str] = []
+    existing = {tuple(idx.columns) for idx in table.list_indices()}
+    if ("document",) not in existing:
+        table.create_fts_index(
+            "document",
+            use_tantivy=False,
+            base_tokenizer="simple",
+            lower_case=True,
+            ascii_folding=True,
+            stem=False,
+            remove_stop_words=False,
+            with_position=False,
+            replace=True,
+        )
+        created.append("fts:document")
+    for column in ("channel_id", "start_time"):
+        if (column,) not in existing:
+            table.create_scalar_index(column, index_type="BTREE", replace=True)
+            created.append(f"btree:{column}")
+    if ("vector",) not in existing and table.count_rows() >= min_rows_for_vector_index:
+        table.create_index(
+            metric="cosine",
+            vector_column_name="vector",
+            index_type=vector_index_type,
+            replace=True,
+        )
+        created.append(f"vector:{vector_index_type}")
+    return created

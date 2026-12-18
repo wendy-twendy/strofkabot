@@ -158,3 +158,34 @@ class TestIngestSince:
 
         with pytest.raises(RuntimeError, match="Embedding generation failed"):
             await pipeline.ingest_since(after_timestamp)
+
+    @pytest.mark.asyncio
+    async def test_recent_conversations_wait_until_settled(self, pipeline, mock_embedding_client):
+        """Messages newer than the settle period are left for the next run."""
+
+        def make_embeddings(texts, **kwargs):
+            return EmbeddingResponse(embeddings=[[0.1] * 3072 for _ in texts], success=True)
+
+        mock_embedding_client.embed_texts = AsyncMock(side_effect=make_embeddings)
+        start = datetime.datetime(2025, 10, 15, 13, 0, tzinfo=datetime.UTC)
+        # Messages are at 14:00-14:46. At 14:30 with a 20-minute settle period, only
+        # messages before 14:10 are indexed.
+        fake_now = datetime.datetime(2025, 10, 15, 14, 30, tzinfo=datetime.UTC)
+        added, latest = await pipeline.ingest_since(
+            start, settle=datetime.timedelta(minutes=20), now=fake_now
+        )
+
+        assert latest is not None
+        assert latest <= datetime.datetime(2025, 10, 15, 14, 10, tzinfo=datetime.UTC)
+        first_count = pipeline.vector_store.count()
+        assert added == first_count
+
+        # Later run (real now, far in the future) picks up the rest.
+        added_later, latest_later = await pipeline.ingest_since(latest)
+        assert latest_later is not None and latest_later > latest
+        assert added_later > 0
+
+    @pytest.mark.asyncio
+    async def test_nothing_settled_yet(self, pipeline):
+        future = datetime.datetime.now(datetime.UTC) - datetime.timedelta(minutes=5)
+        assert await pipeline.ingest_since(future) == (0, None)

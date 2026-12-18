@@ -110,14 +110,16 @@ def clean_url(url: str) -> str | None:
     query_string = urlencode(
         {k: v[0] if len(v) == 1 else v for k, v in cleaned.items()}, doseq=True
     )
-    result = urlunparse((
-        parsed.scheme,
-        parsed.netloc,
-        parsed.path,
-        parsed.params,
-        query_string,
-        parsed.fragment,
-    ))
+    result = urlunparse(
+        (
+            parsed.scheme,
+            parsed.netloc,
+            parsed.path,
+            parsed.params,
+            query_string,
+            parsed.fragment,
+        )
+    )
     return result
 
 

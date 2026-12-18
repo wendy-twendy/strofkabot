@@ -12,10 +12,12 @@ import discord
 from strofkabot.config import (
     ATTACHMENTS_DIR,
     DATABASE_FILE_LOCATION,
+    HISTORY_INDEX_SETTLE_MINUTES,
     NICKNAMES_FILE,
     PREDICTIONS_CHANNEL_ID,
     RAG_VECTOR_STORE_DIR,
     REACT_COUNT_THRESHOLD,
+    VECTOR_INDEX_TYPE,
 )
 from strofkabot.discord_db import Attachment, Database, HistoryMessage, Message
 from strofkabot.image_processor import ImageProcessor
@@ -43,6 +45,8 @@ class BackgroundTaskManager:
         self.message_filter = message_filter
         self.logger = logger
         self.guild: discord.Guild | None = None
+        # Set by LlumiBot: records the cost of embedding calls made while indexing.
+        self.on_ai_usage = None
         self.react_count_threshold = REACT_COUNT_THRESHOLD
         self.last_username_update = datetime.datetime.min.replace(tzinfo=datetime.UTC)
 
@@ -471,65 +475,64 @@ class BackgroundTaskManager:
         await message.add_reaction("👍")
         await message.add_reaction("👎")
 
-    async def update_rag_embeddings(self) -> None:
-        """Update RAG embeddings with new messages since last ingestion.
+    async def update_rag_embeddings(self) -> int:
+        """Add messages saved since the last run to the history search index.
 
-        This runs incrementally - only processing messages added since the last
-        successful ingestion. Skips BM25 index rebuild for efficiency.
+        Conversations from the last HISTORY_INDEX_SETTLE_MINUTES are left for the
+        next run so a live conversation isn't split. After adding, the search indexes
+        are updated and small files compacted. Returns the number of chunks added.
         """
-        # Check if OpenRouter API key is available
         if not os.getenv("OPENROUTER_API_KEY"):
-            self.logger.debug("OPENROUTER_API_KEY not set, skipping RAG update")
-            return
-
-        # Check if vector store exists (initial ingestion must be done manually)
+            self.logger.debug("OPENROUTER_API_KEY not set, skipping history indexing")
+            return 0
         if not RAG_VECTOR_STORE_DIR.exists():
-            self.logger.debug("Vector store not initialized, skipping RAG update")
-            return
+            self.logger.debug("History index not built yet, skipping history indexing")
+            return 0
 
-        # Progress file to track last ingestion timestamp
         progress_file = RAG_VECTOR_STORE_DIR / "incremental_progress.json"
-
-        # Load last ingestion timestamp
         last_timestamp = None
         if progress_file.exists():
             try:
-                with open(progress_file) as f:
-                    data = json.load(f)
-                    last_timestamp = datetime.datetime.fromisoformat(data["last_timestamp"])
+                data = json.loads(progress_file.read_text())
+                last_timestamp = datetime.datetime.fromisoformat(data["last_timestamp"])
             except Exception as e:
-                self.logger.warning(f"Failed to load RAG progress: {e}")
-
-        # Default to 7 days ago if no progress file (catches up on first run after setup)
+                self.logger.warning(f"Failed to load history-index progress: {e}")
         if last_timestamp is None:
             last_timestamp = datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=7)
-            self.logger.info(f"No RAG progress found, starting from {last_timestamp.isoformat()}")
+            self.logger.info(
+                f"No history-index progress, starting from {last_timestamp.isoformat()}"
+            )
 
         try:
-            # Import here to avoid circular imports and startup cost
+            from strofkabot.rag.embeddings import OpenRouterEmbeddingClient
             from strofkabot.rag.ingestion import IngestionPipeline
-
-            # Load nicknames for chunk formatting
-            nicknames = load_nicknames(NICKNAMES_FILE)
 
             pipeline = IngestionPipeline(
                 db_path=DATABASE_FILE_LOCATION,
                 vector_store_dir=RAG_VECTOR_STORE_DIR,
-                nicknames=nicknames,
+                nicknames=load_nicknames(NICKNAMES_FILE),
+                embedding_client=OpenRouterEmbeddingClient(on_usage=self.on_ai_usage),
             )
-
-            chunks_added, latest_timestamp = await pipeline.ingest_since(last_timestamp)
-
+            chunks_added, latest_timestamp = await pipeline.ingest_since(
+                last_timestamp,
+                settle=datetime.timedelta(minutes=HISTORY_INDEX_SETTLE_MINUTES),
+            )
+            if chunks_added:
+                result = await asyncio.to_thread(
+                    pipeline.vector_store.maintain, vector_index_type=VECTOR_INDEX_TYPE
+                )
+                self.logger.info(f"History index maintenance: {result}")
             if latest_timestamp:
-                # Save progress
-                with open(progress_file, "w") as f:
-                    json.dump({"last_timestamp": latest_timestamp.isoformat()}, f)
+                progress_file.write_text(
+                    json.dumps({"last_timestamp": latest_timestamp.isoformat()})
+                )
                 self.logger.info(
-                    f"RAG update complete: {chunks_added} chunks added, "
-                    f"latest message at {latest_timestamp.isoformat()}"
+                    f"History index updated: {chunks_added} chunks added, "
+                    f"up to {latest_timestamp.isoformat()}"
                 )
             else:
-                self.logger.info("RAG update: no new messages to process")
-
+                self.logger.info("History index: nothing new to add")
+            return chunks_added
         except Exception:
-            self.logger.exception("Error during RAG embedding update")
+            self.logger.exception("Error during history indexing")
+            return 0

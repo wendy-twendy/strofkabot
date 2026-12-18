@@ -906,6 +906,7 @@ class TestUpdateRagEmbeddings:
         new_timestamp = datetime.datetime(2025, 1, 15, 14, 30, 0, tzinfo=datetime.UTC)
         mock_pipeline = MagicMock()
         mock_pipeline.ingest_since = AsyncMock(return_value=(10, new_timestamp))
+        mock_pipeline.vector_store.maintain.return_value = {"created": [], "optimized": True}
 
         with patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"}):
             with patch("strofkabot.tasks.update_tasks.os.getenv", return_value="test-key"):
@@ -916,7 +917,12 @@ class TestUpdateRagEmbeddings:
                         "strofkabot.rag.ingestion.IngestionPipeline",
                         return_value=mock_pipeline,
                     ):
-                        await manager.update_rag_embeddings()
+                        added = await manager.update_rag_embeddings()
+
+        # New rows are folded into the search indexes, and the count is reported
+        assert added == 10
+        mock_pipeline.vector_store.maintain.assert_called_once()
+        assert "settle" in mock_pipeline.ingest_since.call_args.kwargs
 
         # Check progress file was written
         progress_file = vector_store_dir / "incremental_progress.json"
