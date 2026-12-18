@@ -59,6 +59,12 @@ MENTION_RE = re.compile(r"<@!?(\d{15,21})>")
 _WORD_RE = re.compile(r"\w+", re.UNICODE)
 
 SEARCH_MODES = ("hybrid", "vector", "text")
+SORT_ORDERS = ("relevance", "oldest", "newest")
+# Word-match candidates taken per query when results are sorted by date, so that
+# "first time / last time" questions can reach matches that rank low on relevance.
+SORTED_CANDIDATES = 300
+# How far apart (same channel) two stored pieces can be and still count as neighbours.
+NEIGHBOUR_WINDOW = datetime.timedelta(days=3)
 
 
 class QueryEmbedder(Protocol):
@@ -74,13 +80,15 @@ class SearchFilters:
     people: member ids; a conversation matches if the member took part in it OR was
         @mentioned in it. Several people must all match.
     after / before: dates on the conversation start (before is exclusive).
-    channel: case-insensitive part of the channel name.
+    channel: case-insensitive part of the channel name (ignored if channel_names is set).
+    channel_names: exact channel names (see HistorySearch.match_channels).
     """
 
     people: list[int] = field(default_factory=list)
     after: datetime.date | None = None
     before: datetime.date | None = None
     channel: str | None = None
+    channel_names: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -122,7 +130,10 @@ def build_where(filters: SearchFilters | None) -> str | None:
         clauses.append(f"start_time >= '{filters.after.isoformat()}'")
     if filters.before:
         clauses.append(f"start_time < '{filters.before.isoformat()}'")
-    if filters.channel:
+    if filters.channel_names:
+        names = ", ".join(f"'{_sql_quote(n)}'" for n in filters.channel_names)
+        clauses.append(f"channel_name IN ({names})")
+    elif filters.channel:
         clauses.append(f"lower(channel_name) LIKE '%{_sql_quote(filters.channel.lower())}%'")
     return " AND ".join(clauses) or None
 
@@ -208,6 +219,7 @@ class HistorySearch:
         self.table_name = table_name
         self._table = None
         self._has_vector_index = False
+        self._channel_names: list[str] | None = None
         self._lock = threading.Lock()
 
     # ---- table handling -------------------------------------------------
@@ -231,6 +243,7 @@ class HistorySearch:
             if self._table is not None:
                 self._table.checkout_latest()
                 self._has_vector_index = _has_index_on(self._table, "vector")
+            self._channel_names = None
 
     def available(self) -> bool:
         return self._open() is not None
@@ -245,6 +258,7 @@ class HistorySearch:
         mode: str = "hybrid",
         expand: bool = True,
         request_id: str | None = None,
+        sort: str = "relevance",
     ) -> list[HistoryHit]:
         """Search the history with 1-3 phrasings of the same need.
 
@@ -256,10 +270,10 @@ class HistorySearch:
         if not queries:
             return []
         vectors: list[list[float]] = []
-        if mode in ("hybrid", "vector"):
+        if mode in ("hybrid", "vector") and sort == "relevance":
             vectors = await self.embedder.embed_queries(queries, request_id=request_id)
         return await asyncio.to_thread(
-            self.search_with_vectors, queries, vectors, filters, k, mode, expand
+            self.search_with_vectors, queries, vectors, filters, k, mode, expand, False, sort
         )
 
     def search_with_vectors(
@@ -271,23 +285,39 @@ class HistorySearch:
         mode: str = "hybrid",
         expand: bool = True,
         exact_vectors: bool = False,
+        sort: str = "relevance",
     ) -> list[HistoryHit]:
-        """Synchronous search with precomputed query vectors (used by evals too)."""
+        """Synchronous search with precomputed query vectors (used by evals too).
+
+        sort="oldest"/"newest" ranks word matches by date instead of relevance (meaning
+        search is skipped: its nearest neighbours always exist, matching or not).
+        """
         if mode not in SEARCH_MODES:
             raise ValueError(f"unknown search mode {mode!r}")
+        if sort not in SORT_ORDERS:
+            raise ValueError(f"unknown sort {sort!r}")
         table = self._open()
         if table is None:
             raise RuntimeError(f"history store not found in {self.store_dir}")
         where = build_where(filters)
         started = time.monotonic()
         ranked: list[tuple[str, list[dict]]] = []
-        if mode in ("hybrid", "vector"):
-            for vector in vectors:
-                ranked.append(("vector", self._vector_rows(table, vector, where, exact_vectors)))
-        if mode in ("hybrid", "text"):
+        if sort != "relevance":
             for query in queries:
-                ranked.append(("text", self._text_rows(table, query, where)))
-        hits = rrf_fuse(ranked)[:k]
+                ranked.append(("text", self._text_rows(table, query, where, SORTED_CANDIDATES)))
+            hits = sorted(rrf_fuse(ranked), key=lambda h: h.start_time, reverse=(sort == "newest"))[
+                :k
+            ]
+        else:
+            if mode in ("hybrid", "vector"):
+                for vector in vectors:
+                    ranked.append(
+                        ("vector", self._vector_rows(table, vector, where, exact_vectors))
+                    )
+            if mode in ("hybrid", "text"):
+                for query in queries:
+                    ranked.append(("text", self._text_rows(table, query, where)))
+            hits = rrf_fuse(ranked)[:k]
         if expand:
             for hit in hits[:3]:
                 hit.previous_context = self._previous_context(table, hit)
@@ -316,12 +346,12 @@ class HistorySearch:
             query = query.nprobes(NPROBES).refine_factor(REFINE_FACTOR)
         return query.to_list()
 
-    def _text_rows(self, table, text: str, where) -> list[dict]:
+    def _text_rows(self, table, text: str, where, limit: int = CANDIDATES_PER_LIST) -> list[dict]:
         if not _WORD_RE.search(text):
             return []
         query = (
             table.search(MatchQuery(text, "document"), query_type="fts")
-            .limit(CANDIDATES_PER_LIST)
+            .limit(limit)
             .select([*SELECT_COLUMNS, "_score"])
         )
         if where:
@@ -331,6 +361,64 @@ class HistorySearch:
         except Exception as exc:  # no FTS index yet, or a query the parser rejects
             logger.warning("full-text search skipped (%s): %s", type(exc).__name__, exc)
             return []
+
+    def match_channels(self, wanted: str) -> list[str]:
+        """Channel names containing `wanted`, ignoring case and accents (politike → politikë)."""
+        names = self.channel_names()
+        key = fold(wanted.strip().lstrip("#"))
+        return [n for n in names if key and key in fold(n)]
+
+    def channel_names(self) -> list[str]:
+        table = self._open()
+        if table is None:
+            return []
+        with self._lock:
+            cached = self._channel_names
+        if cached is None:
+            rows = table.search().select(["channel_name"]).limit(10_000_000).to_arrow()
+            cached = sorted({n for n in rows.column("channel_name").to_pylist() if n})
+            with self._lock:
+                self._channel_names = cached
+        return cached
+
+    def get_hit(self, chunk_id: str) -> HistoryHit | None:
+        """One stored conversation piece by id."""
+        table = self._open()
+        if table is None:
+            return None
+        rows = (
+            table.search()
+            .where(f"id = '{_sql_quote(chunk_id)}'")
+            .select(SELECT_COLUMNS)
+            .limit(1)
+            .to_list()
+        )
+        return _to_hit(rows[0], 0.0, set()) if rows else None
+
+    def neighbours(self, hit: HistoryHit) -> tuple[HistoryHit | None, HistoryHit | None]:
+        """The stored pieces just before and just after `hit` in the same channel."""
+        table = self._open()
+        if table is None:
+            return None, None
+        try:
+            start = datetime.datetime.fromisoformat(hit.start_time)
+        except ValueError:
+            return None, None
+        low = (start - NEIGHBOUR_WINDOW).isoformat()
+        high = (start + NEIGHBOUR_WINDOW).isoformat()
+        where = (
+            f"channel_id = {int(hit.channel_id)} AND start_time >= '{low}'"
+            f" AND start_time <= '{high}' AND id != '{_sql_quote(hit.chunk_id)}'"
+        )
+        rows = table.search().where(where).select(SELECT_COLUMNS).limit(500).to_list()
+        before = [r for r in rows if r["start_time"] < hit.start_time]
+        after = [r for r in rows if r["start_time"] >= hit.start_time]
+        prev = max(before, key=lambda r: r["start_time"]) if before else None
+        nxt = min(after, key=lambda r: r["start_time"]) if after else None
+        return (
+            _to_hit(prev, 0.0, set()) if prev else None,
+            _to_hit(nxt, 0.0, set()) if nxt else None,
+        )
 
     def _previous_context(self, table, hit: HistoryHit) -> str | None:
         """Tail of the conversation just before this one, if it ran straight into it."""

@@ -13,8 +13,8 @@ import pytest
 from strofkabot.assistant.context import AskContext, ChatLine
 from strofkabot.assistant.core import FAILURE_REPLIES, Assistant, clean_reply
 from strofkabot.assistant.members import Member, MemberDirectory
-from strofkabot.assistant.tools import ToolRunner
-from strofkabot.rag.search import HistoryHit
+from strofkabot.assistant.tools import ToolRunner, conversation_lines, focus_lines, format_hits
+from strofkabot.rag.search import HistoryHit, fold
 from tests.test_assistant.fakes import NOW, completion, fake_client, tool_call
 
 ANA_ID, BEN_ID, BENNI_ID = 111111111111111111, 222222222222222222, 333333333333333333
@@ -64,12 +64,21 @@ def status_error(cls, status, message=None):
 
 
 class FakeHistory:
-    def __init__(self, hits=None):
+    def __init__(self, hits=None, neighbour_hits=(None, None)):
         self.hits = hits or []
         self.calls = []
+        self.kwargs = []
+        self.neighbour_hits = neighbour_hits
+
+    def match_channels(self, wanted):
+        return [c for c in ("general", "politikë") if fold(wanted) in fold(c)]
+
+    def neighbours(self, hit):
+        return self.neighbour_hits
 
     async def search(self, queries, filters=None, k=8, request_id=None, **kw):
         self.calls.append((queries, filters))
+        self.kwargs.append(kw)
         return self.hits
 
 
@@ -254,7 +263,8 @@ async def test_history_unknown_and_ambiguous_people_become_text():
     assert queries == ["byrek", "Ben zorro"]
     assert "not a unique member name" in out and "No member called 'zorro'" in out
     assert out.startswith("1 conversations")
-    assert "2023-05-01 20:00 UTC · #general · Ana, Ben" in out
+    assert "[c1] 2023-05-01 20:00 UTC · #general" in out
+    assert "ana: @Ben byrek is life" in out
 
 
 async def test_history_retries_without_filters_when_nothing_matches():
@@ -267,10 +277,12 @@ async def test_history_retries_without_filters_when_nothing_matches():
     out = await runner(history).run(
         "server_history", '{"queries": ["byrek"], "people": ["ana"], "after": "2030-01-01"}'
     )
-    assert len(history.calls) == 2
+    # dates dropped first (people kept), then people moved into the words
+    assert len(history.calls) == 3
     assert history.calls[0][1].after == datetime.date(2030, 1, 1)
-    assert history.calls[1] == (["byrek", "Ana"], None)
-    assert "ignore them" in out
+    assert history.calls[1][1].people == [ANA_ID] and history.calls[1][1].after is None
+    assert history.calls[2] == (["byrek", "Ana"], None)
+    assert "check who actually said what" in out
 
 
 async def test_history_nothing_found_and_unavailable():
@@ -340,3 +352,87 @@ async def test_read_link_success_path():
     with patch("strofkabot.assistant.tools.fetch_page_text", AsyncMock(return_value="page text")):
         out = await runner().run("read_link", '{"url": "https://example.com/a"}')
     assert out == "page text"
+
+
+TWO_PARTS = (
+    "[Channel: general | 2023-05-28 23:10 to 2023-05-29 21:56]\n"
+    "[Participants: Professor X (geri), Ana]\n\n"
+    "Professor X: hello\nAna: hi\n\n"
+    "[Channel: general | 2023-05-29 02:15-02:15]\n"
+    "[Participants: Ben]\n\nBen: byrek"
+)
+
+
+def test_conversation_lines_keep_part_times_and_who_is_who():
+    assert conversation_lines(TWO_PARTS, MEMBERS) == [
+        "── 2023-05-28 23:10 · Professor X (geri), Ana",
+        "Professor X: hello",
+        "Ana: hi",
+        "── 2023-05-29 02:15 · Ben",
+        "Ben: byrek",
+    ]
+
+
+def test_focus_lines_puts_part_divider_before_a_cut_window():
+    lines = ["── 2023-01-01 10:00 · Ana", *[f"Ana: filler {i} words" for i in range(80)]]
+    lines += ["Ben: the secret byrek recipe", "Ana: ok"]
+    shown, cut = focus_lines(lines, ["byrek"], 200)
+    assert cut
+    assert shown[0] == "── 2023-01-01 10:00 · Ana" and shown[1] == "…"
+    assert "Ben: the secret byrek recipe" in shown
+    assert focus_lines(lines[:3], ["x"], 5000) == (lines[:3], False)
+
+
+def test_format_hits_refs_budgets_and_cut_marker():
+    long_doc = "[Channel: general | 2023-05-01 20:00-21:00]\n[Participants: Ana]\n\n" + "\n".join(
+        f"Ana: line {i} about nothing much" for i in range(200)
+    )
+    hits = [hit("a", long_doc), hit("b", TWO_PARTS)]
+    out = format_hits(hits, ["c1", "c2"], MEMBERS, ["nothing"], 400)
+    first, second = out.split("\n\n")
+    assert first.startswith("[c1] 2023-05-01 20:00 UTC · #general")
+    assert "(cut:" in first and "read_conversation c1" in first
+    assert second.startswith("[c2]") and "── 2023-05-29 02:15 · Ben" in second
+
+
+async def test_read_conversation_by_ref_with_neighbours():
+    before = hit(
+        "prev", "[Channel: general | 2023-05-01 19:50-19:55]\n[Participants: Ben]\n\nBen: earlier"
+    )
+    history = FakeHistory([hit("c-main", TWO_PARTS)], neighbour_hits=(before, None))
+    r = runner(history)
+    await r.run("server_history", '{"queries": ["byrek"]}')
+    out = await r.run("read_conversation", '{"ref": "c1"}')
+    assert out.startswith("[c1] #general") and "Ben: byrek" in out
+    out = await r.run("read_conversation", '{"ref": "c1", "around": true}')
+    assert "(just before, [c2]):" in out and "Ben: earlier" in out
+    assert "just after: nothing" in out
+    assert "unknown ref" in await r.run("read_conversation", '{"ref": "c9"}')
+
+
+async def test_history_sort_and_accent_free_channel():
+    history = FakeHistory([hit()])
+    r = runner(history)
+    out = await r.run(
+        "server_history", '{"queries": ["byrek"], "channel": "politike", "sort": "oldest"}'
+    )
+    assert history.kwargs[0]["sort"] == "oldest"
+    assert history.calls[0][1].channel_names == ["politikë"]
+    assert out.startswith("1 conversations, oldest first")
+    out = await r.run("server_history", '{"queries": ["byrek"], "channel": "zzz"}')
+    assert "No channel matches 'zzz'" in out
+    assert history.kwargs[1]["sort"] == "relevance"
+
+
+async def test_history_resolves_inflected_names():
+    history = FakeHistory([hit()])
+    await runner(history).run("server_history", '{"queries": ["byrek"], "people": ["Anës"]}')
+    assert history.calls[0][1].people == [ANA_ID]
+
+
+async def test_system_prompt_lists_members():
+    client, comp = fake_client([completion("ok")])
+    members = MemberDirectory([Member(ANA_ID, "Ana", ["Ana Display"], ["Ana", "anushka"])])
+    await assistant(client, []).answer(ctx(), members, request_id="rr")
+    system = comp.calls[0]["messages"][0]["content"]
+    assert "MEMBERS" in system and "Ana (anushka, Ana Display)" in system

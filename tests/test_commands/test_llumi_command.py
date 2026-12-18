@@ -31,7 +31,8 @@ class TestLlumiCommand:
             author_id=99999,
         )
 
-        await dpytest.message("!llumi")
+        with patch("strofkabot.cogs.entertainment.random.randint", return_value=2):
+            await dpytest.message("!llumi")
         assert dpytest.verify().message().content("This is a test message from the database")
 
     @pytest.mark.asyncio
@@ -61,7 +62,9 @@ class TestLlumiCommand:
             id=1, content="Test", timestamp=datetime.datetime.now(), reaction_count=5, author_id=1
         )
 
-        await dpytest.message("!llumi")
+        # Rule out the 1-in-50 easter egg reply, which skips the database.
+        with patch("strofkabot.cogs.entertainment.random.randint", return_value=2):
+            await dpytest.message("!llumi")
         mock_db.get_random_message.assert_called_once()
 
     @pytest.mark.asyncio

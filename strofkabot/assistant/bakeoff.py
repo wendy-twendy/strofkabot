@@ -103,6 +103,13 @@ HISTORY = [
 class FakeHistory:
     """Keyword search over the invented conversations (stands in for the real index)."""
 
+    def match_channels(self, wanted):
+        names = sorted({channel for _, _, channel, _, _ in HISTORY})
+        return [n for n in names if fold(wanted) in fold(n)]
+
+    def neighbours(self, hit):
+        return None, None
+
     async def search(self, queries, filters=None, k=8, request_id=None, **kw):
         words = {w for q in queries for w in fold(q).split() if len(w) > 2}
         people = set(getattr(filters, "people", None) or [])

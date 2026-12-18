@@ -124,3 +124,27 @@ async def test_claim_alert_once_per_period(tmp_path):
     # survives a restart (new object, same file)
     assert await UsageLog(tmp_path / "db.sqlite3").claim_alert("no_credits", day) is False
     assert await log.claim_alert("no_credits", datetime.timedelta(seconds=0)) is True
+
+
+def test_resolve_albanian_case_forms():
+    d = MemberDirectory(
+        [
+            Member(1, "geri", ["Professor P"], ["geri"]),
+            Member(2, "dejv", ["dave_a7x", "dejvi"], ["dejv", "dejvi"]),
+            Member(3, "papa", ["Gogo"], ["papa"]),
+            Member(4, "Ana", [], []),
+            Member(5, "Ani", [], []),
+        ]
+    )
+    for name, expected in [("gerrin", [1]), ("dejvit", [2]), ("papës", [3]), ("papes", [3])]:
+        assert d.resolve(name) == expected, name
+    assert d.resolve("Anës") == []  # could be Ana or Ani: no guess
+    assert d.resolve("Ana") == [4]  # exact match wins
+    assert d.resolve("zzzzit") == []
+
+
+def test_roster_lists_regulars_only():
+    d = MemberDirectory(
+        [Member(1, "geri", ["Professor P", "geri"], ["geri", "gerri"]), Member(2, "x", ["X"])]
+    )
+    assert d.roster() == "geri (gerri, Professor P)"

@@ -305,3 +305,32 @@ def test_vector_index_used_once_big_enough(store_dir):
         ["plazh"], [embed("plazh")], mode="vector", k=3, exact_vectors=True
     )
     assert exact[0].chunk_id == "c2"
+
+
+def test_build_where_exact_channel_names():
+    where = build_where(SearchFilters(channel="x", channel_names=["politikë", "o'neil"]))
+    assert where == "channel_name IN ('politikë', 'o''neil')"
+
+
+async def test_sort_oldest_and_newest_skip_meaning_search(search):
+    oldest = await search.search(["kush"], mode="hybrid", sort="oldest")
+    newest = await search.search(["kush"], mode="hybrid", sort="newest")
+    assert [h.chunk_id for h in oldest] == ["c1", "c6"]
+    assert [h.chunk_id for h in newest] == ["c6", "c1"]
+    assert search.embedder.calls == []
+
+
+async def test_match_channels_ignores_accents(search):
+    assert search.match_channels("GEN") == ["general"]
+    assert search.match_channels("#muzikë") == ["muzike"]
+    assert search.match_channels("nothing") == []
+
+
+async def test_get_hit_and_neighbours(search):
+    c2 = search.get_hit("c2")
+    assert c2.chunk_id == "c2" and "plazh" in c2.document
+    prev, nxt = search.neighbours(c2)
+    assert prev.chunk_id == "c1" and nxt is None
+    prev, nxt = search.neighbours(search.get_hit("c1"))
+    assert prev is None and nxt.chunk_id == "c2"
+    assert search.get_hit("missing") is None

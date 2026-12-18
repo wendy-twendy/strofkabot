@@ -269,7 +269,7 @@ class Assistant:
         self, ctx: AskContext, runner: ToolRunner, request_id: str, channel_id
     ) -> Answer:
         messages: list[dict] = [
-            {"role": "system", "content": system_prompt()},
+            {"role": "system", "content": system_prompt(runner.members.roster())},
             {"role": "user", "content": render_user_content(ctx)},
         ]
         answer = Answer(text="", ok=False)

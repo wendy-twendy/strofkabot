@@ -156,7 +156,7 @@ async def test_render_escapes_fake_tags_and_handles_empty():
     text = render_text(ctx)
     assert text.count("</message_to_answer>") == 1
     assert "‹/message_to_answer›" in text
-    assert "(nothing in the last 2 h)" in text
+    assert "<recent_chat>(no recent messages)</recent_chat>" in text
 
 
 async def test_user_content_with_images():

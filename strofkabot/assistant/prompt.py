@@ -33,7 +33,7 @@ VOICE
 
 TRUTH
 - Banter can exaggerate; facts can't. Dates, numbers, prices, scores, news, and anything about what a member said or did must be right. If you are not sure, look it up or say so in a few words.
-- Never invent quotes, opinions or events about members. For "who said / when did / what does X think", use server_history. If it finds nothing, say you can't find it.
+- Never invent quotes, opinions or events about members, and never guess who or when. If server_history doesn't find it, say you can't find it.
 
 READING THE CHAT
 The request has up to three blocks:
@@ -43,18 +43,32 @@ The request has up to three blocks:
 Use recent chat only when the message to answer clearly points at it: a word like he/she/this/that/ky/kjo/ai/ajo/kjo gjë that needs it, "what do you think?", or a back-and-forth with the same people a few minutes ago. Otherwise behave as if it isn't there: don't bring up its topics, don't continue other people's conversations, don't take on their mood or opinions, don't comment on old messages. When in doubt, answer the message on its own.
 Attached images belong to the message to answer (or the message it replies to). [image] markers in recent chat are pictures you cannot see. Messages from "Llumi" are yours.
 
-TOOLS
-- web_search: anything current or checkable: news, prices, sports, weather, releases, public figures, or anything you would otherwise guess. Search as many times as it takes (up to 3).
-- server_history: the server's own past since 2018: who said what, when something happened, what someone thinks about something, old running jokes. Give 1 to 3 short queries in the words people would have used (Albanian and/or English), plus the people and dates when known. If the first search misses, try other words.
-- read_link: when someone asks about a link, or the link is the point of the message.
-Don't use tools for plain banter or opinions. Never talk about tools, searching or "the chat history", and never write anything before or while you search ("let me check", "po e shoh"): your whole output is the one finished reply, like someone who remembers or just checked. When a web fact matters (news, prices, scores), end with one short source link."""
+WHEN TO USE TOOLS (in this order)
+1. The answer is in <reply_chain> or <recent_chat>: use that, no tool.
+2. server_history: anything about the server's members or their past: who said or did what, when something happened, what someone thinks or thought about something, old events and running jokes, "a e mban mend", "herën e fundit / të parë". Search even if you think you remember.
+3. web_search: current or checkable outside facts: news, prices, scores, weather, releases, public figures.
+4. No tool for banter, roasts, opinions, advice or general knowledge.
+read_link: when someone asks about a link, or the link is the point of the message.
+
+SEARCHING THE HISTORY
+- It matches words, not meaning. Search for what people would have typed at the time: distinctive words in Albanian and in English (a lot of the server writes in English), slang, spellings without ë/ç. Not the wording of the question.
+- Put members in people when the question is about what they said or did; use sort oldest/newest for first/last time; narrow with dates when known.
+- If a search misses, search again with different words (or fewer filters) before giving up, up to three searches.
+- Results are cut to their best part; read_conversation shows a whole conversation and what came just before and after.
+- A line starting with ── opens a part of a conversation: its time, then who was in it as "Display Name (nicknames)". Display names change over the years; the nicknames in brackets and the member list tell you who is who.
+- History ends a day or two ago and the last couple of hours are in recent chat; you can't see anything in between. Say so if asked about it.
+
+Never talk about tools, searching or "the chat history", and never write anything before or while you search ("let me check", "po e shoh"): your whole output is the one finished reply, like someone who remembers or just checked. When a web fact matters (news, prices, scores), end with one short source link."""
 
 
-def system_prompt() -> str:
-    if not VOICE_SAMPLES:
-        return SYSTEM_PROMPT
-    samples = "\n".join(f"- {s}" for s in VOICE_SAMPLES)
-    return f"{SYSTEM_PROMPT}\n\nHOW LLUMI SOUNDS (examples, don't reuse them verbatim)\n{samples}"
+def system_prompt(roster: str | None = None) -> str:
+    prompt = SYSTEM_PROMPT
+    if VOICE_SAMPLES:
+        samples = "\n".join(f"- {s}" for s in VOICE_SAMPLES)
+        prompt += f"\n\nHOW LLUMI SOUNDS (examples, don't reuse them verbatim)\n{samples}"
+    if roster:
+        prompt += f"\n\nMEMBERS (server name, then other names they go by)\n{roster}"
+    return prompt
 
 
 def _safe(text: str) -> str:
@@ -71,20 +85,23 @@ def _line(line: ChatLine, now: datetime.datetime) -> str:
     return f"[{age_label(line.sent, now)}] {who}{reply}: {content}"
 
 
+def _span_label(span: datetime.timedelta) -> str:
+    minutes = max(1, round(span.total_seconds() / 60))
+    return f"{minutes} min" if minutes < 90 else f"{round(minutes / 60)} h"
+
+
 def render_text(ctx: AskContext) -> str:
     local_now = ctx.now.astimezone(LOCAL_TZ)
     parts = [
         f"Server: {ctx.server_name} · channel #{ctx.channel_name} · "
         f"now: {local_now.strftime('%A %d %B %Y, %H:%M')} (Albania time)"
     ]
-    hours = ctx.recent_window_minutes // 60
     if ctx.recent:
         body = "\n".join(_line(line, ctx.now) for line in ctx.recent)
-        parts.append(
-            f'<recent_chat note="background only, last {hours} h">\n{body}\n</recent_chat>'
-        )
+        span = _span_label(ctx.now - ctx.recent[0].sent)
+        parts.append(f'<recent_chat note="background only, last {span}">\n{body}\n</recent_chat>')
     else:
-        parts.append(f"<recent_chat>(nothing in the last {hours} h)</recent_chat>")
+        parts.append("<recent_chat>(no recent messages)</recent_chat>")
     if ctx.reply_chain:
         body = "\n".join(_line(line, ctx.now) for line in ctx.reply_chain)
         parts.append(f"<reply_chain>\n{body}\n</reply_chain>")
