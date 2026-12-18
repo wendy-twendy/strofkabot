@@ -104,6 +104,15 @@ def _members():
     return MemberDirectory.from_guild(None, load_nicknames(NICKNAMES_FILE))
 
 
+def _json_reply(response) -> dict:
+    """Parse a JSON reply, tolerating a ```json fence around it."""
+    text = (response.choices[0].message.content or "").strip()
+    if text.startswith("```"):
+        text = text.split("\n", 1)[-1].rsplit("```", 1)[0]
+    value = json.loads(text or "{}")
+    return value if isinstance(value, dict) else {}
+
+
 def _cost(usage) -> float:
     if usage is None:
         return 0.0
@@ -114,7 +123,7 @@ def _cost(usage) -> float:
 # ---- build ------------------------------------------------------------------
 
 
-async def build(n: int, model: str, seed: int, concurrency: int) -> int:
+async def build(n: int, model: str, seed: int, concurrency: int, max_cost: float) -> int:
     EVAL_DIR.mkdir(parents=True, exist_ok=True)
     done = _read_jsonl(QUESTIONS)
     have = {row["chunk_id"] for row in done}
@@ -160,10 +169,11 @@ async def build(n: int, model: str, seed: int, concurrency: int) -> int:
                         {"role": "user", "content": QUESTION_PROMPT.replace("{document}", doc)}
                     ],
                     response_format={"type": "json_object"},
-                    max_tokens=600,
+                    max_tokens=2000,  # includes the model's thinking
+                    extra_body={"reasoning": {"effort": "low"}},
                 )
                 total_cost += _cost(response.usage)
-                data = json.loads(response.choices[0].message.content or "{}")
+                data = _json_reply(response)
             except Exception as exc:
                 failures += 1
                 print(f"  question for chunk failed: {type(exc).__name__}")
@@ -188,7 +198,7 @@ async def build(n: int, model: str, seed: int, concurrency: int) -> int:
 
     started = time.monotonic()
     position = 0
-    while made < n and position < len(candidates):
+    while made < n and position < len(candidates) and total_cost < max_cost:
         batch = candidates[position : position + concurrency * 2]
         position += len(batch)
         for result in await asyncio.gather(*(one(cid) for cid in batch)):
@@ -196,6 +206,8 @@ async def build(n: int, model: str, seed: int, concurrency: int) -> int:
                 _append_jsonl(QUESTIONS, result)
                 made += 1
         print(f"  {made}/{n} questions, ${total_cost:.3f} so far")
+    if total_cost >= max_cost:
+        print(f"stopped at the ${max_cost:.2f} spending cap; run again to continue")
     print(
         f"built {made} questions in {time.monotonic() - started:.0f}s, "
         f"{failures} failed calls, cost ${total_cost:.3f} -> {QUESTIONS}"
@@ -264,9 +276,10 @@ async def _rerank(client, model, question, hits) -> tuple[list, float]:
             }
         ],
         response_format={"type": "json_object"},
-        max_tokens=200,
+        max_tokens=1500,
+        extra_body={"reasoning": {"effort": "low"}},
     )
-    data = json.loads(response.choices[0].message.content or "{}")
+    data = _json_reply(response)
     order = [i for i in data.get("best", []) if isinstance(i, int) and 0 <= i < len(hits)]
     seen = set(order)
     order += [i for i in range(len(hits)) if i not in seen]
@@ -387,13 +400,16 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--model", default=DEFAULT_MODEL)
     b.add_argument("--seed", type=int, default=7)
     b.add_argument("--concurrency", type=int, default=6)
+    b.add_argument(
+        "--max-cost", type=float, default=0.75, help="stop when spend reaches this (USD)"
+    )
     r = sub.add_parser("run", help="score the search methods")
     r.add_argument("--rerank", action="store_true", help="also try a model reranking the top 20")
     r.add_argument("--model", default=DEFAULT_MODEL, help="model for --rerank")
     r.add_argument("--limit", type=int, default=None)
     args = parser.parse_args(argv)
     if args.command == "build":
-        return asyncio.run(build(args.n, args.model, args.seed, args.concurrency))
+        return asyncio.run(build(args.n, args.model, args.seed, args.concurrency, args.max_cost))
     return asyncio.run(run(args.rerank, args.model, args.limit))
 
 

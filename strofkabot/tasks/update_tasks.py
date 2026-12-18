@@ -47,6 +47,9 @@ class BackgroundTaskManager:
         self.guild: discord.Guild | None = None
         # Set by LlumiBot: records the cost of embedding calls made while indexing.
         self.on_ai_usage = None
+        # Listing every channel's archived threads at once tripped Discord's edge
+        # rate limit (HTTP 429 without a code); list a couple of parents at a time.
+        self._thread_listing = asyncio.Semaphore(2)
         self.react_count_threshold = REACT_COUNT_THRESHOLD
         self.last_username_update = datetime.datetime.min.replace(tzinfo=datetime.UTC)
 
@@ -146,8 +149,9 @@ class BackgroundTaskManager:
             await scan(thread)
         try:
             # Both text and forum channels default to public archives.
-            async for thread in parent.archived_threads(limit=None):
-                await scan(thread)
+            async with self._thread_listing:
+                async for thread in parent.archived_threads(limit=None):
+                    await scan(thread)
         except discord.HTTPException as error:
             self.logger.warning(
                 "Listing archived threads failed parent_id=%s status=%s code=%s",
