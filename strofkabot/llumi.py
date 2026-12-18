@@ -131,9 +131,9 @@ class LlumiBot(commands.Cog):
         if self._network_cog:
             self._network_cog.set_guild(self.guild)
 
-        self.update_db_task.start()
-        self.update_usernames_task.start()
-        self.check_predictions_task.start()
+        for job in (self.update_db_task, self.update_usernames_task, self.check_predictions_task):
+            if not job.is_running():
+                job.start()
 
     @tasks.loop(seconds=UPDATE_INTERVAL_SECONDS)
     async def update_db_task(self):
@@ -176,7 +176,12 @@ async def login_with_retry(bot: commands.Bot, token: str, logger: logging.Logger
         try:
             await bot.login(token)
             return
-        except (TimeoutError, aiohttp.ClientConnectorError, OSError, discord.GatewayNotFound) as error:
+        except (
+            TimeoutError,
+            aiohttp.ClientConnectorError,
+            OSError,
+            discord.GatewayNotFound,
+        ) as error:
             logger.warning(
                 "Discord login attempt %d failed (%s, errno=%s), retrying in %ds",
                 attempt,

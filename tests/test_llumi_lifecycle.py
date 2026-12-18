@@ -113,6 +113,9 @@ class TestOnReady:
         # Mock the task methods to prevent actual task starting
         cog.update_db_task = MagicMock()
         cog.update_usernames_task = MagicMock()
+        cog.check_predictions_task = MagicMock()
+        for job in (cog.update_db_task, cog.update_usernames_task, cog.check_predictions_task):
+            job.is_running.return_value = False
 
         await cog.on_ready()
 
@@ -156,6 +159,9 @@ class TestOnReady:
         # Mock the task start methods
         cog.update_db_task = MagicMock()
         cog.update_usernames_task = MagicMock()
+        cog.check_predictions_task = MagicMock()
+        for job in (cog.update_db_task, cog.update_usernames_task, cog.check_predictions_task):
+            job.is_running.return_value = False
 
         await cog.on_ready()
 

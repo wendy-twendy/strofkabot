@@ -134,6 +134,8 @@ class TestOnReady:
             cog.update_db_task = MagicMock()
             cog.update_usernames_task = MagicMock()
             cog.check_predictions_task = MagicMock()
+            for job in (cog.update_db_task, cog.update_usernames_task, cog.check_predictions_task):
+                job.is_running.return_value = False
             return cog
 
     async def test_logs_error_when_guild_not_found(self, cog):
@@ -183,6 +185,10 @@ class TestOnReady:
         mock_guild.name = "Test Guild"
         cog.bot.get_guild = MagicMock(return_value=mock_guild)
 
+        await cog.on_ready()
+
+        for job in (cog.update_db_task, cog.update_usernames_task, cog.check_predictions_task):
+            job.is_running.return_value = True
         await cog.on_ready()
 
         cog.update_db_task.start.assert_called_once()
