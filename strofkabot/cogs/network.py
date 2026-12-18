@@ -29,6 +29,7 @@ from strofkabot.utils import (
     get_rolling_start_month,
     handle_month_navigation,
 )
+from strofkabot.utils.discord_helpers import send_long_message
 from strofkabot.utils.visualization import render
 
 
@@ -194,7 +195,7 @@ class NetworkCog(commands.Cog):
 
                 response = format_top_connections_by_user(top_connections, period_str)
 
-            message = await ctx.send(response)
+            message = await send_long_message(ctx, response, table=True)
             self.logger.info("Connections sent successfully")
 
             await handle_month_navigation(
@@ -297,7 +298,7 @@ class NetworkCog(commands.Cog):
 
             period_str = format_period_string(start_year, start_month, months)
             response = format_clusters_report(sorted_groups, period_str, len(communities))
-            message = await ctx.send(response)
+            message = await send_long_message(ctx, response, table=True)
             self.logger.info("Clusters sent successfully")
 
             await handle_month_navigation(

@@ -10,9 +10,45 @@ from discord.ext import commands
 from strofkabot.utils.date_utils import adjust_month
 
 
+def _split_text(text: str, limit: int):
+    while len(text) > limit:
+        end = text.rfind("\n", 0, limit) + 1
+        if end < limit // 2:
+            end = text.rfind(" ", 0, limit) + 1
+        if end < limit // 2:
+            end = limit
+        yield text[:end]
+        text = text[end:]
+    if text:
+        yield text
+
+
+async def send_long_message(ctx, text: str, *, file=None, table=False):
+    """Send a report or archive entry and keep its messages together for navigation."""
+    if table and len(text) > 2000:
+        header, _, rest = text.partition("```\n")
+        body, _, footer = rest.rpartition("```")
+        # Reserve room for the heading, code fences and any explanatory note.
+        limit = 2000 - len(header) - len(footer) - 7
+        chunks = [f"```\n{part}```" for part in _split_text(body, limit)]
+        chunks[0] = header + chunks[0]
+        chunks[-1] += footer
+    else:
+        chunks = _split_text(text, 2000)
+
+    messages = []
+    for chunk in chunks:
+        if file is not None:
+            messages.append(await ctx.send(content=chunk, file=file))
+            file = None
+        else:
+            messages.append(await ctx.send(chunk))
+    return messages
+
+
 async def handle_month_navigation(
     bot: commands.Bot,
-    message: discord.Message,
+    message: discord.Message | list[discord.Message],
     current_offset: int,
     callback: Callable[[int], Awaitable[None]],
     timeout: float = 60.0,
@@ -29,6 +65,8 @@ async def handle_month_navigation(
         callback: Async function(new_offset) to regenerate the view
         timeout: Seconds to wait for reaction (default 60)
     """
+    pages = message if isinstance(message, list) else [message]
+    message = pages[-1]
     await message.add_reaction("⬅️")
     await message.add_reaction("➡️")
 
@@ -45,7 +83,8 @@ async def handle_month_navigation(
                 new_offset -= 1
             elif str(reaction.emoji) == "➡️":
                 new_offset += 1
-            await message.delete()
+            for page in pages:
+                await page.delete()
             await callback(new_offset)
             break
         except TimeoutError:
@@ -115,7 +154,7 @@ async def send_leaderboard(
             response += f"{display_name[:20]:<20} {stat['avg_reacts']:5.2f} {stat['total_msgs']:5d} {stat['total_reacts']:7d}\n"
         response += "```"
 
-        message = await ctx.send(response)
+        message = await send_long_message(ctx, response, table=True)
         await handle_month_navigation(
             bot,
             message,
@@ -148,7 +187,7 @@ async def send_personal_stats(ctx, year: int, month: int, user_stats) -> None:
 
 
 def get_reply_info(
-    message: discord.Message,
+    message: discord.Message | list[discord.Message],
 ) -> tuple[int | None, str | None, str | None, int | None, str | None]:
     """Extract reply information from a Discord message.
 
@@ -298,7 +337,7 @@ async def send_most_liked_stats(
     response += "_Score = average share of each member's reactions you receive. "
     response += "Higher = more community attention, normalized so active reactors don't dominate._"
 
-    message = await ctx.send(response)
+    message = await send_long_message(ctx, response, table=True)
     await handle_month_navigation(
         bot,
         message,

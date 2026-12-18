@@ -10,6 +10,7 @@ from discord.ext import commands
 from strofkabot.artan_quotes import ArtanQuotes
 from strofkabot.config import ATTACHMENTS_DIR
 from strofkabot.discord_db import Database
+from strofkabot.utils.discord_helpers import send_long_message
 
 
 class EntertainmentCog(commands.Cog):
@@ -145,8 +146,7 @@ class EntertainmentCog(commands.Cog):
             if not past_years:
                 date_str = today.strftime("%B %d")
                 await ctx.send(
-                    f"No historical messages found for {date_str}. "
-                    "Check back as the archive grows!"
+                    f"No historical messages found for {date_str}. Check back as the archive grows!"
                 )
                 return
 
@@ -190,18 +190,14 @@ class EntertainmentCog(commands.Cog):
                 content = header + f"\n\n**{username}**"
                 if attachment.message_content:
                     content += f"\n{attachment.message_content}"
-                await ctx.send(content=content, file=file)
-                self.logger.info(
-                    f"Sent on-this-day attachment from {date_str}: {attachment.original_filename}"
-                )
+                await send_long_message(ctx, content, file=file)
+                self.logger.info("Sent on-this-day attachment id=%s", attachment.id)
             else:
                 response = f"**On This Day** ({years_ago} {years_text} ago - {date_str})\n"
                 response += f"*{message.reaction_count} reactions*\n\n"
                 response += f"**{username}**\n{message.content}"
-                await ctx.send(response)
-                self.logger.info(
-                    f"Sent on-this-day message from {date_str}: {message.content[:50]}..."
-                )
+                await send_long_message(ctx, response)
+                self.logger.info("Sent on-this-day message id=%s", message.id)
         except Exception:
             self.logger.exception("Error in on-this-day command")
             await ctx.send("An error occurred while fetching historical content.")

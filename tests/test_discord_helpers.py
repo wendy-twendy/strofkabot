@@ -617,3 +617,37 @@ class TestSendMostLikedStats:
 
         call_args = mock_ctx.send.call_args[0][0]
         assert "(All)" in call_args
+
+
+async def test_long_tables_keep_rows_and_navigate_together():
+    from strofkabot.utils.discord_helpers import send_long_message
+
+    ctx = AsyncMock()
+    ctx.send.side_effect = lambda text: AsyncMock()
+    rows = [f"user-{i:04d}" for i in range(500)]
+    report = format_clusters_report([(0, rows)], "May", len(rows))
+    pages = await send_long_message(ctx, report, table=True)
+    assert len(pages) > 1
+    parts = [call.args[0] for call in ctx.send.await_args_list]
+    assert all(len(part) <= 2000 and part.count("```") == 2 for part in parts)
+    assert "".join(parts).replace("``````\n", "") == report
+    bot = AsyncMock()
+    bot.wait_for.return_value = (MagicMock(emoji="⬅️"), MagicMock())
+    callback = AsyncMock()
+    await handle_month_navigation(bot, pages, 0, callback)
+    callback.assert_awaited_once_with(-1)
+    for page in pages:
+        page.delete.assert_awaited_once()
+
+
+async def test_archive_header_and_full_length_message_send_file_once():
+    from strofkabot.utils.discord_helpers import send_long_message
+
+    ctx = AsyncMock()
+    file = MagicMock()
+    text = "**On This Day**\n" + "x" * 2000
+    await send_long_message(ctx, text, file=file)
+    first, second = ctx.send.await_args_list
+    assert first.kwargs["file"] is file and not second.kwargs
+    assert len(first.kwargs["content"]) <= 2000 and len(second.args[0]) <= 2000
+    assert first.kwargs["content"] + second.args[0] == text
