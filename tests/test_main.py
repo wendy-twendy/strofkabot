@@ -7,6 +7,7 @@ import logging
 import signal
 from unittest.mock import AsyncMock, patch
 
+import discord
 import pytest
 
 from strofkabot.llumi import setup_logging
@@ -136,3 +137,32 @@ async def test_startup_error_fatal(runtime):
     factory.return_value.add_cog.side_effect = RuntimeError()
     assert await main() == 1
     db.close.assert_awaited_once()
+
+
+async def test_login_backoff_then_connect(runtime):
+    from strofkabot.llumi import main
+
+    bot = runtime[0].return_value
+    bot.login.side_effect = [
+        OSError(),
+        TimeoutError(),
+        discord.GatewayNotFound(),
+        *[OSError()] * 5,
+        None,
+    ]
+    with patch("strofkabot.llumi.asyncio.sleep", new_callable=AsyncMock) as sleep:
+        assert await main() == 0
+    assert [call.args[0] for call in sleep.await_args_list] == [5, 10, 20, 40, 80, 160, 300, 300]
+    bot.connect.assert_awaited_once()
+    bot.close.assert_awaited_once()
+
+
+async def test_invalid_token_fatal(runtime, caplog):
+    from strofkabot.llumi import main
+
+    bot = runtime[0].return_value
+    bot.login.side_effect = discord.LoginFailure("sensitive")
+    assert await main() == 1
+    bot.login.assert_awaited_once()
+    bot.connect.assert_not_awaited()
+    assert "sensitive" not in caplog.text

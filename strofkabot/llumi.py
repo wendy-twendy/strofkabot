@@ -12,6 +12,7 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
 
+import aiohttp
 import discord
 from discord.ext import commands, tasks
 from dotenv import load_dotenv
@@ -168,6 +169,30 @@ def setup_logging(log_level: str) -> logging.Logger:
     return logger
 
 
+async def login_with_retry(bot: commands.Bot, token: str, logger: logging.Logger):
+    delay = 5
+    attempt = 1
+    while True:
+        try:
+            await bot.login(token)
+            return
+        except (TimeoutError, aiohttp.ClientConnectorError, OSError, discord.GatewayNotFound) as error:
+            logger.warning(
+                "Discord login attempt %d failed (%s, errno=%s), retrying in %ds",
+                attempt,
+                type(error).__name__,
+                getattr(error, "errno", None),
+                delay,
+            )
+            # discord.py 2.7 replaces the HTTP session on every login, but
+            # reuses the connector unless reset. Keep the bot and cogs alive.
+            await bot.http.close()
+            bot.http.connector = discord.utils.MISSING
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 300)
+            attempt += 1
+
+
 async def main():
     parser = argparse.ArgumentParser(description="Run the LlumiBot")
     parser.add_argument(
@@ -221,7 +246,11 @@ async def main():
 
         await bot.add_cog(LlumiBot(bot, db, user_stats, artan_quotes, memory_store, logger))
 
-        await bot.start(token)
+        await login_with_retry(bot, token, logger)
+        await bot.connect()
+    except discord.LoginFailure:
+        logger.error("Discord login failed (invalid token)")
+        return 1
     except asyncio.CancelledError:
         if not stopping:
             raise
