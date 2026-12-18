@@ -3,9 +3,13 @@
 Detects and removes tracking parameters from URLs for common platforms.
 """
 
+import logging
+import re
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
-from strofkabot.url_extractor import URL_PATTERN
+logger = logging.getLogger(__name__)
+
+URL_PATTERN = re.compile(r'https?://[^\s<>"{}|\\^`\[\]]+(?<![.)])', re.IGNORECASE)
 
 # Tracking params to strip from any domain
 GENERIC_TRACKING_PARAMS = {
@@ -32,6 +36,8 @@ GENERIC_TRACKING_PARAMS = {
 # For these domains, keep ONLY the listed params (allowlist approach)
 DOMAIN_PARAM_ALLOWLIST: dict[str, set[str]] = {
     "youtube.com": {"v", "t", "list", "index"},
+    "m.youtube.com": {"v", "t", "list", "index"},
+    "music.youtube.com": {"v", "t", "list", "index"},
     "youtu.be": {"v", "t", "list", "index"},
     "twitter.com": {"s"},
     "x.com": {"s"},
@@ -41,9 +47,9 @@ DOMAIN_PARAM_ALLOWLIST: dict[str, set[str]] = {
 
 # For these domains, strip these params in addition to the generic ones (blocklist approach)
 DOMAIN_PARAM_BLOCKLIST: dict[str, set[str]] = {
-    "amazon": {"tag", "ref", "ref_", "linkCode", "th", "psc", "crid", "sprefix"},
+    "amazon": {"tag", "ref", "ref_", "linkCode", "crid", "sprefix"},
     "facebook.com": {"mibextid", "paipv", "eav"},
-    "reddit.com": {"share_id", "context"},
+    "reddit.com": {"share_id"},
 }
 
 # Prefixes for blocklist matching (e.g., pf_rd_*, pd_rd_*)
@@ -75,7 +81,11 @@ def clean_url(url: str) -> str | None:
 
     Returns the cleaned URL if it changed, or None if no cleaning was needed.
     """
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        logger.warning("Skipping URL cleanup due to malformed host (ValueError)")
+        return None
     if not parsed.query:
         return None
 
@@ -110,14 +120,16 @@ def clean_url(url: str) -> str | None:
     query_string = urlencode(
         {k: v[0] if len(v) == 1 else v for k, v in cleaned.items()}, doseq=True
     )
-    result = urlunparse((
-        parsed.scheme,
-        parsed.netloc,
-        parsed.path,
-        parsed.params,
-        query_string,
-        parsed.fragment,
-    ))
+    result = urlunparse(
+        (
+            parsed.scheme,
+            parsed.netloc,
+            parsed.path,
+            parsed.params,
+            query_string,
+            parsed.fragment,
+        )
+    )
     return result
 
 

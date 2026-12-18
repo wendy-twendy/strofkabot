@@ -117,8 +117,8 @@ class TestCleanUrl:
 
     # Amazon
     def test_amazon_strips_tracking(self):
-        url = "https://www.amazon.com/dp/B08N5WRWNW?tag=affiliate-20&ref=sr_1_1&psc=1"
-        assert clean_url(url) == "https://www.amazon.com/dp/B08N5WRWNW"
+        url = "https://www.amazon.com/dp/B08N5WRWNW?tag=affiliate-20&ref=sr_1_1&psc=1&th=2"
+        assert clean_url(url) == "https://www.amazon.com/dp/B08N5WRWNW?psc=1&th=2"
 
     def test_amazon_regional_domain(self):
         url = "https://www.amazon.co.uk/dp/B08N5WRWNW?tag=affiliate-20"
@@ -164,18 +164,12 @@ class TestCleanUrlsInText:
         )
 
     def test_multiple_dirty_urls(self):
-        text = (
-            "link1: https://example.com?fbclid=abc "
-            "link2: https://youtube.com/watch?v=123&si=xyz"
-        )
+        text = "link1: https://example.com?fbclid=abc link2: https://youtube.com/watch?v=123&si=xyz"
         result = clean_urls_in_text(text)
         assert len(result) == 2
 
     def test_mixed_clean_and_dirty(self):
-        text = (
-            "clean: https://example.com/page "
-            "dirty: https://example.com/other?utm_source=twitter"
-        )
+        text = "clean: https://example.com/page dirty: https://example.com/other?utm_source=twitter"
         result = clean_urls_in_text(text)
         assert len(result) == 1
         assert result[0][0] == "https://example.com/other?utm_source=twitter"
@@ -187,9 +181,21 @@ class TestCleanUrlsInText:
         assert result[0][1] == "https://example.com/page"
 
     def test_deduplicates_urls(self):
-        text = (
-            "https://example.com?fbclid=abc "
-            "https://example.com?fbclid=abc"
-        )
+        text = "https://example.com?fbclid=abc https://example.com?fbclid=abc"
         result = clean_urls_in_text(text)
         assert len(result) == 1
+
+
+@pytest.mark.parametrize("host", ["m.youtube.com", "music.youtube.com"])
+def test_mobile_youtube_preserves_playback_params(host):
+    url = f"https://{host}/watch?v=123&t=30&si=track"
+    assert clean_url(url) == f"https://{host}/watch?v=123&t=30"
+
+
+def test_malformed_host_and_trailing_punctuation(caplog):
+    assert clean_url("https://[broken?utm_source=secret") is None
+    assert "secret" not in caplog.text
+    url = "https://reddit.com/comments/test?share_id=xyz&context=3"
+    assert clean_urls_in_text(f"({url}). {url}.") == [
+        (url, "https://reddit.com/comments/test?context=3")
+    ]

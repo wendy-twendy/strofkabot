@@ -883,7 +883,10 @@ class TestPostPrediction:
             posted=False,
         )
 
-        await manager._post_prediction(prediction)
+        mock_db.get_due_predictions.return_value = [prediction]
+        await manager.check_predictions()
+        mock_db.mark_prediction_posted.assert_not_awaited()
+        mock_db.increment_prediction_retry.assert_not_awaited()
 
         # Should log warning about channel not found
         assert "not found" in caplog.text

@@ -171,11 +171,9 @@ async def send_personal_stats(ctx, year: int, month: int, user_stats) -> None:
     response += f"{'Month':<10} {'Messages':>10} {'Reactions':>10} {'RPM':>5}\n"
     response += "-" * 40 + "\n"
 
-    current_date = datetime.datetime.now(datetime.UTC)
-
     for i in range(12):
-        month_date = current_date - datetime.timedelta(days=i * 30)
-        y, m = month_date.year, month_date.month
+        y, m = adjust_month(year, month, -i)
+        month_date = datetime.date(y, m, 1)
         user_stat = await user_stats.get_user_monthly_stats(ctx.author.id, y, m)
         if user_stat:
             response += f"{month_date.strftime('%b %Y'):<10} {user_stat['total_msgs']:>10} {user_stat['total_reacts']:>10} {user_stat['avg_reacts']:>5.2f}\n"

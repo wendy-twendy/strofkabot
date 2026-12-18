@@ -651,3 +651,13 @@ async def test_archive_header_and_full_length_message_send_file_once():
     assert first.kwargs["file"] is file and not second.kwargs
     assert len(first.kwargs["content"]) <= 2000 and len(second.args[0]) <= 2000
     assert first.kwargs["content"] + second.args[0] == text
+
+
+async def test_personal_stats_has_one_row_per_calendar_month():
+    stats = AsyncMock()
+    stats.get_user_monthly_stats.return_value = None
+    ctx = AsyncMock()
+    ctx.author.id = 1
+    await send_personal_stats(ctx, 2024, 3, stats)
+    months = [call.args[1:] for call in stats.get_user_monthly_stats.await_args_list]
+    assert months == [(2024, 3), (2024, 2), (2024, 1), *[(2023, m) for m in range(12, 3, -1)]]

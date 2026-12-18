@@ -408,26 +408,30 @@ class BackgroundTaskManager:
             # But always post overdue predictions (catch-up logic)
             if is_overdue or is_midday:
                 try:
-                    await self._post_prediction(prediction)
+                    if not await self._post_prediction(prediction):
+                        continue
                     await self.db.mark_prediction_posted(prediction.id)
                     self.logger.info(
-                        f"Posted prediction #{prediction.id} by {prediction.author_name}"
+                        "Posted prediction id=%s channel_id=%s",
+                        prediction.id,
+                        PREDICTIONS_CHANNEL_ID,
                     )
-                except Exception:
+                except Exception as error:
                     # Increment retry count on failure
                     new_retry_count = await self.db.increment_prediction_retry(prediction.id)
+                    cause = f"channel_id={PREDICTIONS_CHANNEL_ID} cause={type(error).__name__}"
                     if new_retry_count >= max_retries:
                         self.logger.error(
                             f"Prediction #{prediction.id} failed after {max_retries} attempts. "
-                            f"Giving up (channel may be deleted or inaccessible)."
+                            f"Giving up ({cause})."
                         )
                     else:
                         self.logger.warning(
                             f"Error posting prediction #{prediction.id} "
-                            f"(attempt {new_retry_count}/{max_retries})"
+                            f"(attempt {new_retry_count}/{max_retries}, {cause})"
                         )
 
-    async def _post_prediction(self, prediction) -> None:
+    async def _post_prediction(self, prediction) -> bool:
         """Post a prediction to the predictions channel with voting reactions."""
         from strofkabot.discord_db import Prediction
 
@@ -439,7 +443,7 @@ class BackgroundTaskManager:
             self.logger.warning(
                 f"Predictions channel {PREDICTIONS_CHANNEL_ID} not found for prediction {prediction.id}"
             )
-            return
+            return False
 
         # Build embed
         embed = discord.Embed(
@@ -459,6 +463,7 @@ class BackgroundTaskManager:
         message = await channel.send(embed=embed)
         await message.add_reaction("👍")
         await message.add_reaction("👎")
+        return True
 
     async def update_rag_embeddings(self) -> None:
         """Update RAG embeddings with new messages since last ingestion.
