@@ -7,6 +7,7 @@ import logging
 import os
 import signal
 import sys
+import threading
 
 # PID 1 ignores unhandled SIGTERM, including during heavy module imports.
 if __name__ == "__main__":
@@ -235,24 +236,34 @@ async def main():
     )
 
     db = Database(DATABASE_FILE_LOCATION)
+    user_stats = UserStats(db)
+    memory_store = MemoryStore(MEMORIES_DIR)
+
     loop = asyncio.get_running_loop()
     runner = asyncio.current_task()
     stopping = False
+
+    def shutdown_timeout():
+        logger.error("Shutdown exceeded 4.5s waiting for tasks or worker threads")
+        os._exit(1)
 
     def stop(sig):
         nonlocal stopping
         if not stopping:
             stopping = True
             logger.info("Stopping bot on %s", sig.name)
+            # asyncio.run also joins executor threads, which cannot be cancelled.
+            # Bound that final wait only for the standalone bot process.
+            if __name__ == "__main__":
+                deadline = threading.Timer(4.5, shutdown_timeout)
+                deadline.daemon = True
+                deadline.start()
             runner.cancel()
 
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop, sig)
 
     try:
-        user_stats = UserStats(db)
-        memory_store = MemoryStore(MEMORIES_DIR)
-
         try:
             artan_quotes = ArtanQuotes(ARTAN_QUOTES_PATH)
             logger.info("Artan quotes initialized successfully.")
