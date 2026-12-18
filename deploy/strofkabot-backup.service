@@ -1,0 +1,6 @@
+[Unit]
+Description=Back up Llumi data and Git history
+
+[Service]
+Type=oneshot
+ExecStart=%h/strofkabot/deploy/strofkabot-backup.sh

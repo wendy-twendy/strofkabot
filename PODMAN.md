@@ -71,3 +71,25 @@ systemctl --user start strofkabot
 ## Data Persistence
 
 The `data/` directory is mounted as a volume, so the SQLite database persists across container rebuilds.
+
+## Weekly backups
+
+Run as `endi` from `~/strofkabot`. Check that the old backup service is idle
+before replacing its units. The copies below replace the old service and timer
+of the same names. The new service executes the repository script directly.
+
+```bash
+systemctl --user disable --now strofkabot-backup.timer
+systemctl --user status strofkabot-backup.service
+mkdir -p ~/.config/systemd/user
+cp deploy/strofkabot-backup.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user start strofkabot-backup.service
+journalctl --user -u strofkabot-backup.service -n 30
+systemctl --user enable --now strofkabot-backup.timer
+systemctl --user list-timers strofkabot-backup.timer
+```
+
+After checking the first new archive, remove the obsolete
+`~/backups/strofkabot-backup.sh`. Keep the last legacy archive until you
+have tested a restore. A missed weekly run catches up when the timer resumes.
