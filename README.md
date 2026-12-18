@@ -69,34 +69,49 @@ python3 -m venv .venv
 cat > .env << EOF
 LLUMI_BOT_TOKEN=your_discord_token_here
 OPENROUTER_API_KEY=your_openrouter_key_here  # Optional, for AI features
-GOOGLE_API_KEY=your_google_key_here          # Optional, AI fallback
+GEMINI_API_KEY=your_google_key_here          # Optional, AI fallback
 EOF
 
 # Run the bot
-.venv/bin/python strofkabot/llumi.py
+PYTHONPATH=. .venv/bin/python strofkabot/llumi.py
 ```
 
 ### Running Tests
 
 ```bash
-.venv/bin/pytest tests/
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest tests/ -m "not e2e"
 ```
 
 ### Linting
 
 ```bash
 .venv/bin/ruff check .
+.venv/bin/ruff format --check .
 ```
 
 ## Production Deployment
 
-The bot runs as a Podman container via systemd. See [PODMAN.md](PODMAN.md) for container deployment instructions.
+Llumi runs under rootless Podman on Fedora. From `~/strofkabot` as `endi`,
+copy `deploy/strofkabot.container` to `~/.config/containers/systemd/` and
+`deploy/strofkabot-backup.{service,timer}` to `~/.config/systemd/user/`.
+Run `systemctl --user daemon-reload`, restart `strofkabot`, test the backup
+service and enable the weekly timer with
+`systemctl --user enable --now strofkabot-backup.timer`.
+Follow the [server runbook](PODMAN.md) for the full migration and restore
+checks. Remove the old daily restart cron entry once the bot schedules its own scan.
+
+For a manual deploy from a clean, updated `main`, run `./deploy.sh`. Follow
+logs with `journalctl --user -u strofkabot -f`. If the new image fails to
+log in, run `./deploy/rollback.sh` before another deploy replaces the saved image.
+Backup logs are in `journalctl --user -u strofkabot-backup.service`.
 
 ## CI/CD
 
-The repository uses GitHub Actions for continuous integration and deployment:
-- **On every push**: Runs linting (ruff) and tests (pytest)
-- **On push to main**: Automatically deploys to the server via SSH
+GitHub Actions checks Ruff lint and formatting and runs the non-E2E pytest
+suite on every push and on pull requests targeting main. When checks pass
+on a push to main, CI connects via Tailscale and SSH, fast-forwards the clean server
+checkout and runs `./deploy.sh`.
 
 ## Project Structure
 
