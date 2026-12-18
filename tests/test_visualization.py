@@ -261,3 +261,41 @@ class TestActivityHeatmap:
         result = create_activity_heatmap(data, "User")
 
         assert result.tell() == 0
+
+
+async def test_render_serializes_off_loop():
+    import asyncio
+    import threading
+    import time
+
+    from strofkabot.utils.visualization import render
+
+    running = threading.Lock()
+
+    def draw():
+        assert threading.current_thread() is not threading.main_thread()
+        assert running.acquire(blocking=False)
+        time.sleep(0.02)
+        running.release()
+
+    await asyncio.gather(render(draw), render(draw))
+
+
+def test_plot_failure_closes_only_its_figure(monkeypatch):
+    import matplotlib.pyplot as plt
+
+    from strofkabot.utils.visualization import create_gdp_plot
+
+    existing = plt.figure()
+
+    def fail(*args, **kwargs):
+        assert kwargs["dpi"] == 150
+        raise RuntimeError("save failed")
+
+    monkeypatch.setattr(plt, "savefig", fail)
+    try:
+        with pytest.raises(RuntimeError, match="save failed"):
+            create_gdp_plot([{"year": 2024, "month": 1, "total_messages": 2}])
+        assert plt.get_fignums() == [existing.number]
+    finally:
+        plt.close(existing)

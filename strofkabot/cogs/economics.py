@@ -24,6 +24,7 @@ from strofkabot.utils import (
     get_reaction_trade_data_for_month,
     handle_month_navigation,
 )
+from strofkabot.utils.visualization import render
 
 
 class EconomicsCog(commands.Cog):
@@ -54,8 +55,8 @@ class EconomicsCog(commands.Cog):
             monthly_inflation = calculate_monthly_inflation(monthly_data)
             yearly_inflation = calculate_yearly_inflation(yearly_data)
 
-            monthly_plot = create_monthly_inflation_plot(monthly_inflation)
-            yearly_plot = create_yearly_inflation_plot(yearly_inflation)
+            monthly_plot = await render(create_monthly_inflation_plot, monthly_inflation)
+            yearly_plot = await render(create_yearly_inflation_plot, yearly_inflation)
 
             file_monthly = discord.File(fp=monthly_plot, filename="monthly_inflation.png")
             file_yearly = discord.File(fp=yearly_plot, filename="yearly_inflation.png")
@@ -146,7 +147,7 @@ class EconomicsCog(commands.Cog):
                 await ctx.send("No message data available for GDP calculation.")
                 return
 
-            plot = create_gdp_plot(gdp_data)
+            plot = await render(create_gdp_plot, gdp_data)
             file = discord.File(fp=plot, filename="server_gdp.png")
             await ctx.send("**Server GDP (Total Messages per Month)**", file=file)
             self.logger.info("GDP plot sent successfully")
@@ -164,7 +165,7 @@ class EconomicsCog(commands.Cog):
                 await ctx.send("No message data available for HDI calculation.")
                 return
 
-            plot = create_hdi_plot(hdi_data)
+            plot = await render(create_hdi_plot, hdi_data)
             file = discord.File(fp=plot, filename="server_hdi.png")
             await ctx.send("**Server HDI (Quality Messages per Month)**", file=file)
             self.logger.info("HDI plot sent successfully")

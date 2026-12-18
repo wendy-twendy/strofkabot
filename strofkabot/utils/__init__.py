@@ -23,7 +23,6 @@ from strofkabot.utils.data_processing import (
     fetch_inflation_data,
     get_reaction_trade_data,
     get_reaction_trade_data_for_month,
-    perform_kmeans_clustering,
     prepare_clustering_data,
 )
 from strofkabot.utils.date_utils import adjust_month, parse_prediction_date
@@ -92,7 +91,6 @@ __all__ = [
     "fetch_inflation_data",
     "get_reaction_trade_data",
     "get_reaction_trade_data_for_month",
-    "perform_kmeans_clustering",
     "prepare_clustering_data",
     # Date utilities
     "adjust_month",

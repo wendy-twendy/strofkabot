@@ -6,8 +6,6 @@ from typing import Any
 
 import discord
 import numpy as np
-from sklearn.cluster import KMeans
-from sklearn.preprocessing import StandardScaler
 
 
 async def fetch_inflation_data(user_stats) -> tuple[list[dict], list[dict]]:
@@ -171,16 +169,6 @@ def prepare_clustering_data(
         member = guild.get_member(user_id)
         member_names.append(member.display_name if member else f"User {user_id}")
     return np.array(data), member_names
-
-
-def perform_kmeans_clustering(data: np.ndarray, num_clusters: int = 4) -> np.ndarray:
-    """Perform K-means clustering on reaction data."""
-    scaler = StandardScaler()
-    data_normalized = scaler.fit_transform(data)
-
-    kmeans = KMeans(n_clusters=num_clusters, random_state=42)
-    labels = kmeans.fit_predict(data_normalized)
-    return labels
 
 
 async def fetch_hourly_activity_data(

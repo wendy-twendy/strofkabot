@@ -23,7 +23,6 @@ from strofkabot.utils import (
     get_reaction_trade_data,
     get_reply_info,
     parse_rpm_args,
-    perform_kmeans_clustering,
     prepare_clustering_data,
 )
 
@@ -257,56 +256,6 @@ class TestDetermineFigureSize:
         """Test with large user count."""
         size = determine_figure_size(100)
         assert size == 60
-
-
-class TestClusteringFunctions:
-    """Tests for clustering-related functions."""
-
-    def test_perform_kmeans_clustering(self):
-        """Test K-means clustering execution."""
-        # Create sample data with clear clusters
-        data = np.array(
-            [
-                [1, 1],
-                [2, 2],
-                [1, 2],  # Cluster 1
-                [10, 10],
-                [11, 11],
-                [10, 11],  # Cluster 2
-                [1, 10],
-                [2, 11],
-                [1, 11],  # Cluster 3
-                [10, 1],
-                [11, 2],
-                [10, 2],  # Cluster 4
-            ]
-        )
-
-        labels = perform_kmeans_clustering(data, num_clusters=4)
-
-        assert len(labels) == len(data)
-        assert len(np.unique(labels)) == 4  # 4 distinct clusters
-
-    def test_kmeans_with_two_clusters(self):
-        """Test K-means with 2 clusters."""
-        data = np.array(
-            [
-                [1, 1],
-                [2, 2],
-                [1, 2],
-                [100, 100],
-                [101, 101],
-                [100, 101],
-            ]
-        )
-
-        labels = perform_kmeans_clustering(data, num_clusters=2)
-
-        assert len(labels) == 6
-        # First 3 and last 3 should be in different clusters
-        assert labels[0] == labels[1] == labels[2]
-        assert labels[3] == labels[4] == labels[5]
-        assert labels[0] != labels[3]
 
 
 # ============================================================================

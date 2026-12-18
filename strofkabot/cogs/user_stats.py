@@ -19,6 +19,7 @@ from strofkabot.utils import (
     send_most_liked_stats,
     send_personal_stats,
 )
+from strofkabot.utils.visualization import render
 
 
 class UserStatsCog(commands.Cog):
@@ -161,7 +162,8 @@ class UserStatsCog(commands.Cog):
                 )
             else:
                 # Generate plot
-                plot = create_activity_heatmap(
+                plot = await render(
+                    create_activity_heatmap,
                     activity_data,
                     target_user.display_name,
                     timezone_label,

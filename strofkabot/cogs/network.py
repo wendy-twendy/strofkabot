@@ -5,7 +5,6 @@ import logging
 from statistics import quantiles
 
 import discord
-import networkx as nx
 from discord.ext import commands
 
 from strofkabot.discord_db import Database
@@ -30,6 +29,43 @@ from strofkabot.utils import (
     get_rolling_start_month,
     handle_month_navigation,
 )
+from strofkabot.utils.visualization import render
+
+
+def _render_network(reaction_data, period_str):
+    import networkx as nx
+
+    directed_graph = build_reaction_graph(reaction_data)
+    affinities = compute_all_affinities(directed_graph)
+    if not affinities:
+        return None
+
+    # Calculate top 25% threshold (75th percentile)
+    affinity_values = [a[2] for a in affinities]
+    _, _, q3 = quantiles(affinity_values, n=4)
+
+    # Build affinity graph with top 25% threshold
+    affinity_graph = build_affinity_graph(
+        directed_graph,
+        affinities,
+        min_affinity=q3,
+        remove_isolated=True,
+    )
+
+    # Keep only the largest connected component
+    if affinity_graph.number_of_nodes() > 0:
+        components = list(nx.connected_components(affinity_graph))
+        if len(components) > 1:
+            largest_component = max(components, key=len)
+            affinity_graph = affinity_graph.subgraph(largest_component).copy()
+
+    # Detect communities and compute layout
+    communities = detect_communities(directed_graph)
+    activity = compute_node_activity(directed_graph)
+    positions = compute_community_layout(affinity_graph, communities)
+
+    # Generate plot
+    return create_reaction_graph_plot(affinity_graph, positions, communities, activity, period_str)
 
 
 class NetworkCog(commands.Cog):
@@ -80,43 +116,11 @@ class NetworkCog(commands.Cog):
                 await ctx.send("No reaction data available for this period.")
                 return
 
-            # Build graph and compute affinities
-            directed_graph = build_reaction_graph(reaction_data)
-            affinities = compute_all_affinities(directed_graph)
-
-            if not affinities:
+            period_str = format_period_string(start_year, start_month, months)
+            plot = await render(_render_network, reaction_data, period_str)
+            if plot is None:
                 await ctx.send("Not enough mutual connections to build a graph.")
                 return
-
-            # Calculate top 25% threshold (75th percentile)
-            affinity_values = [a[2] for a in affinities]
-            _, _, q3 = quantiles(affinity_values, n=4)
-
-            # Build affinity graph with top 25% threshold
-            affinity_graph = build_affinity_graph(
-                directed_graph,
-                affinities,
-                min_affinity=q3,
-                remove_isolated=True,
-            )
-
-            # Keep only the largest connected component
-            if affinity_graph.number_of_nodes() > 0:
-                components = list(nx.connected_components(affinity_graph))
-                if len(components) > 1:
-                    largest_component = max(components, key=len)
-                    affinity_graph = affinity_graph.subgraph(largest_component).copy()
-
-            # Detect communities and compute layout
-            communities = detect_communities(directed_graph)
-            activity = compute_node_activity(directed_graph)
-            positions = compute_community_layout(affinity_graph, communities)
-
-            # Generate plot
-            period_str = format_period_string(start_year, start_month, months)
-            plot = create_reaction_graph_plot(
-                affinity_graph, positions, communities, activity, period_str
-            )
 
             file = discord.File(fp=plot, filename="reaction_graph.png")
             await ctx.send("**Reaction Network Graph**", file=file)
@@ -159,8 +163,9 @@ class NetworkCog(commands.Cog):
                 (r["giver_username"], r["receiver_username"], r["reaction_count"]) for r in rows
             ]
 
-            directed_graph = build_reaction_graph(reaction_data)
-            affinities = compute_all_affinities(directed_graph)
+            affinities = await render(
+                lambda: compute_all_affinities(build_reaction_graph(reaction_data))
+            )
 
             if not affinities:
                 await ctx.send(f"No mutual connections found for {period_str}.")
@@ -271,11 +276,9 @@ class NetworkCog(commands.Cog):
                 await ctx.send(f"No strong mutual connections for {period_str}.")
                 return
 
-            # Build graph from bidirectional data
-            directed_graph = build_reaction_graph(bidirectional_data)
-
-            # Detect communities with resolution=1.5
-            communities = detect_communities(directed_graph, resolution=1.5)
+            communities = await render(
+                lambda: detect_communities(build_reaction_graph(bidirectional_data), resolution=1.5)
+            )
 
             if not communities:
                 period_str = format_period_string(start_year, start_month, months)

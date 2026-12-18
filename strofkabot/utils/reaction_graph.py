@@ -1,10 +1,14 @@
 """Reaction graph utilities for building and analyzing user interaction networks."""
 
+from __future__ import annotations
+
 from datetime import datetime
 from math import cos, pi, sin, sqrt
 from random import Random
+from typing import TYPE_CHECKING
 
-import networkx as nx
+if TYPE_CHECKING:
+    import networkx as nx
 import numpy as np
 
 
@@ -17,6 +21,8 @@ def build_reaction_graph(reaction_data: list[tuple[str, str, int]]) -> nx.DiGrap
     Returns:
         Directed graph with edge weights representing reaction counts.
     """
+    import networkx as nx
+
     G = nx.DiGraph()
 
     for giver, receiver, count in reaction_data:
@@ -139,6 +145,8 @@ def build_affinity_graph(
     Returns:
         Undirected graph with affinity weights.
     """
+    import networkx as nx
+
     affinity_G = nx.Graph()
 
     # Add edges with affinity weights (filtered by threshold)
@@ -164,6 +172,8 @@ def detect_communities(G: nx.DiGraph, seed: int = 42, resolution: float = 1.0) -
     Returns:
         Dict mapping username -> community_id.
     """
+    import networkx as nx
+
     # Convert to undirected graph, summing weights
     simple_undirected = nx.Graph()
 
@@ -233,6 +243,8 @@ def compute_community_layout(
     Returns:
         Dict mapping node -> (x, y) position.
     """
+    import networkx as nx
+
     rng = Random(seed)
     community_centers = {}
 
