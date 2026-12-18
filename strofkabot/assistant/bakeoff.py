@@ -1,6 +1,6 @@
 """Compare chat models on made-up Discord situations, side by side. Costs ~$1.
 
-    python -m strofkabot.assistant.bakeoff [--models google/gemini-4-neon x-ai/grok-4.7]
+    python -m strofkabot.assistant.bakeoff [--models google/gemini-helium x-ai/grok-4.7]
 
 All chats and "server history" here are invented, so the output contains no real
 messages. Web search and link reading are real. Writes a Markdown file to
@@ -39,7 +39,7 @@ from strofkabot.config import (
 )
 from strofkabot.rag.search import HistoryHit, fold
 
-DEFAULT_MODELS = ["google/gemini-4-neon", "x-ai/grok-4.7"]
+DEFAULT_MODELS = ["google/gemini-helium", "google/gemini-4-neon"]
 NOW = datetime.datetime.now(datetime.UTC)
 BOT_ID = 900000000000000000
 PEOPLE = {

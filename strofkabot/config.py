@@ -33,9 +33,10 @@ DISCORD_MAX_MESSAGE_LENGTH = 2000
 # strofkabot/assistant/. All models go through OpenRouter.
 # ---------------------------------------------------------------------------
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-# Main model. Candidates tested 2026-12: google/gemini-4-neon, x-ai/grok-4.7.
+# Main model: Gemini Helium (owner's choice 2026-12-18; half Neon's price). Also tested
+# 2026-12: google/gemini-4-neon, x-ai/grok-4.7.
 # LLUMI_MODEL in .env overrides it, so switching needs only a restart.
-ASSISTANT_MODEL = os.getenv("LLUMI_MODEL") or "google/gemini-4-neon"
+ASSISTANT_MODEL = os.getenv("LLUMI_MODEL") or "google/gemini-helium"
 # Both candidates always think; "low" is their minimum and keeps banter fast.
 ASSISTANT_REASONING_EFFORT = "low"
 ASSISTANT_MAX_TOKENS = 4000  # includes thinking tokens on most providers

@@ -34,7 +34,7 @@ Follow TDD: write tests first, verify they fail, then write code and confirm tes
 
 ```bash
 # Side-by-side answers in data/bakeoff/ (requires OPENROUTER_API_KEY)
-.venv/bin/python -m strofkabot.assistant.bakeoff --models google/gemini-4-neon x-ai/grok-4.7
+.venv/bin/python -m strofkabot.assistant.bakeoff --models google/gemini-helium google/gemini-4-neon
 ```
 
 Search quality is measured on the server, where the history lives:
