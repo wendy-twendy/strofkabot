@@ -45,6 +45,9 @@ Built with [discord.py](https://github.com/Rapptz/discord.py)
 |---------|-------------|
 | `!ask <question>` | Ask the AI a question with conversation context |
 | `!predict <date> <text>` | Make a prediction for a future date (e.g., `tomorrow`, `25-12-2025`) |
+| `!aistats [days]` | AI usage, speed and cost over the last N days (default 7, admins only) |
+
+Llumi also answers when @mentioned or when someone replies to its messages. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Setup
 
