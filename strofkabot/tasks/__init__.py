@@ -2,4 +2,4 @@
 
 from strofkabot.tasks.update_tasks import BackgroundTaskManager
 
-__all__ = ['BackgroundTaskManager']
+__all__ = ["BackgroundTaskManager"]

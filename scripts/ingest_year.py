@@ -71,7 +71,6 @@ async def main():
     print(f"  Messages: {progress.processed_messages:,}")
     print(f"  Chunks: {progress.total_chunks:,}")
     print(f"  Embeddings: {progress.embedded_chunks:,}")
-    print(f"  BM25 indexed: {progress.bm25_indexed:,}")
     print(f"  Periods completed: {len(progress.completed_periods)}")
     print(f"  Status: {progress.status}")
 

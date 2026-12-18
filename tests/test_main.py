@@ -102,7 +102,7 @@ async def runtime(monkeypatch):
         patch("sys.argv", ["llumi"]),
         patch("strofkabot.llumi.commands.Bot", return_value=AsyncMock()) as factory,
         patch("strofkabot.llumi.Database", return_value=AsyncMock()) as db,
-        patch("strofkabot.llumi.MemoryStore"),
+        patch("strofkabot.llumi.build_ai", return_value=None),
         patch("strofkabot.llumi.ArtanQuotes"),
         patch.object(loop, "add_signal_handler") as register,
         patch.object(loop, "remove_signal_handler"),
@@ -201,7 +201,7 @@ def test_standalone_sigterm_during_login():
 
         bot.login.side_effect = login
         os.environ["LLUMI_BOT_TOKEN"] = "fake"
-        with patch.object(commands, "Bot", return_value=bot), patch("strofkabot.discord_db.Database",return_value=AsyncMock()), patch("strofkabot.memory_store.MemoryStore"):
+        with patch.object(commands, "Bot", return_value=bot), patch("strofkabot.discord_db.Database",return_value=AsyncMock()), patch("strofkabot.assistant.factory.build_ai", return_value=None):
             try:
                 runpy.run_module("strofkabot.llumi",run_name="__main__")
             except SystemExit as exit:

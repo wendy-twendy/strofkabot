@@ -20,26 +20,27 @@ from discord.ext import commands, tasks
 from dotenv import load_dotenv
 
 from strofkabot.artan_quotes import ArtanQuotes
+from strofkabot.assistant.factory import AIParts, build_ai
 from strofkabot.cogs import (
     AICog,
     EconomicsCog,
     EntertainmentCog,
     LinkCleanerCog,
     NetworkCog,
-    RAGCog,
     UserStatsCog,
 )
 from strofkabot.config import (
     ARTAN_QUOTES_PATH,
     DATABASE_FILE_LOCATION,
     GUILD_ID,
-    MEMORIES_DIR,
+    NICKNAMES_FILE,
+    RAG_VECTOR_STORE_DIR,
 )
 from strofkabot.discord_db import Database
-from strofkabot.memory_store import MemoryStore
 from strofkabot.message_filter import MessageFilter
 from strofkabot.tasks import BackgroundTaskManager
 from strofkabot.user_stats import UserStats
+from strofkabot.utils import load_nicknames
 
 load_dotenv()
 
@@ -53,14 +54,14 @@ class LlumiBot(commands.Cog):
         db: Database,
         user_stats: UserStats,
         artan_quotes: ArtanQuotes | None,
-        memory_store: MemoryStore | None,
+        ai: AIParts | None,
         logger: logging.Logger,
     ):
         self.bot = bot
         self.db = db
         self.user_stats = user_stats
         self.artan_quotes = artan_quotes
-        self.memory_store = memory_store
+        self.ai = ai or AIParts(assistant=None, usage=None, history=None)
         self.logger = logger
         self.guild = None
 
@@ -75,10 +76,9 @@ class LlumiBot(commands.Cog):
     async def cog_load(self):
         await self.db.initialize()
 
-        # Initialize memory store
-        if self.memory_store:
-            await self.memory_store.initialize()
-            self.logger.info("Memory store initialized")
+        if self.ai.usage:
+            await self.ai.usage.initialize()
+            self.task_manager.on_ai_usage = self.ai.usage.add
 
         # Load all cogs
         entertainment_cog = EntertainmentCog(self.bot, self.db, self.artan_quotes, self.logger)
@@ -98,11 +98,15 @@ class LlumiBot(commands.Cog):
         self._network_cog = NetworkCog(self.bot, self.db, self.user_stats, None, self.logger)
         await self.bot.add_cog(self._network_cog)
 
-        ai_cog = AICog(self.bot, self.db, self.logger, memory_store=self.memory_store)
+        ai_cog = AICog(
+            self.bot,
+            self.db,
+            self.logger,
+            assistant=self.ai.assistant,
+            usage=self.ai.usage,
+            nicknames=load_nicknames(NICKNAMES_FILE),
+        )
         await self.bot.add_cog(ai_cog)
-
-        rag_cog = RAGCog(self.bot, self.db, self.logger)
-        await self.bot.add_cog(rag_cog)
 
         link_cleaner_cog = LinkCleanerCog(self.bot, self.logger)
         await self.bot.add_cog(link_cleaner_cog)
@@ -141,7 +145,8 @@ class LlumiBot(commands.Cog):
         try:
             await self.task_manager.update_db()
             # Update RAG embeddings after DB update succeeds
-            await self.task_manager.update_rag_embeddings()
+            if await self.task_manager.update_rag_embeddings() and self.ai.history:
+                self.ai.history.refresh()
         except Exception:
             self.logger.exception("Error during periodic database update.")
 
@@ -237,7 +242,7 @@ async def main():
 
     db = Database(DATABASE_FILE_LOCATION)
     user_stats = UserStats(db)
-    memory_store = MemoryStore(MEMORIES_DIR)
+    ai = build_ai(DATABASE_FILE_LOCATION, RAG_VECTOR_STORE_DIR, logger)
 
     loop = asyncio.get_running_loop()
     runner = asyncio.current_task()
@@ -271,7 +276,7 @@ async def main():
             logger.error(f"Error during the initialization of Artan quotes: {error}")
             artan_quotes = None
 
-        await bot.add_cog(LlumiBot(bot, db, user_stats, artan_quotes, memory_store, logger))
+        await bot.add_cog(LlumiBot(bot, db, user_stats, artan_quotes, ai, logger))
 
         await login_with_retry(bot, token, logger)
         await bot.connect()

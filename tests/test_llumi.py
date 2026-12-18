@@ -79,13 +79,12 @@ class TestCogLoad:
             patch("strofkabot.llumi.EconomicsCog"),
             patch("strofkabot.llumi.NetworkCog"),
             patch("strofkabot.llumi.AICog"),
-            patch("strofkabot.llumi.RAGCog"),
             patch("strofkabot.llumi.LinkCleanerCog"),
         ):
             await cog.cog_load()
 
-        # Should have added 7 cogs (including RAGCog and LinkCleanerCog)
-        assert cog.bot.add_cog.call_count == 7
+        # Entertainment, UserStats, Economics, Network, AI, LinkCleaner
+        assert cog.bot.add_cog.call_count == 6
 
 
 class TestCogUnload:

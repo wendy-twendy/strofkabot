@@ -1,13 +1,16 @@
 """Configuration constants for the Strofkabot Discord bot."""
 
+import os
 from pathlib import Path
+
+from dotenv import load_dotenv
+
+# Settings in .env (keys, LLUMI_MODEL) must be visible before the values below are read.
+load_dotenv()
 
 # Discord configuration
 GUILD_ID = 413619835096924160
 PREDICTIONS_CHANNEL_ID = 1458523811824537621
-
-# Timing configuration
-UPDATE_INTERVAL_SECONDS = 3600 * 24  # 24 hours
 
 # File paths
 DATABASE_FILE_LOCATION = Path(__file__).parent.parent / "data" / "db.sqlite3"
@@ -23,37 +26,47 @@ IMAGE_MAX_SIZE_BYTES = 1024 * 1024  # 1 MB
 IMAGE_QUALITY_START = 80
 IMAGE_QUALITY_MIN = 30
 
-# Gemini AI configuration (free tier)
-GEMINI_MODELS = [
-    "gemini-2.5-flash",  # Primary - stable, good balance
-    "gemini-2.5-flash-lite",  # Fallback - faster, lighter
-]
-GEMINI_RPD_LIMIT = 20  # Requests per day per model
-GEMINI_MAX_CONTEXT_MESSAGES = 10
 DISCORD_MAX_MESSAGE_LENGTH = 2000
-GEMINI_USAGE_FILE = Path(__file__).parent.parent / "data" / "gemini_usage.json"
 
-# OpenRouter AI configuration (primary)
-OPENROUTER_INFERENCE_MODEL = "google/gemini-3.5-flash"  # Gemini 3.5 Flash
-OPENROUTER_ROUTER_MODEL = "google/gemini-3.5-flash"  # Gemini 3.5 Flash for classification
-OPENROUTER_VISION_MODEL = "google/gemini-3.5-flash"  # Vision model for images
+# ---------------------------------------------------------------------------
+# AI assistant (Llumi). Design: one model call with tools; see
+# strofkabot/assistant/. All models go through OpenRouter.
+# ---------------------------------------------------------------------------
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+# Main model. Candidates tested 2026-12: google/gemini-4-neon, x-ai/grok-4.7.
+# LLUMI_MODEL in .env overrides it, so switching needs only a restart.
+ASSISTANT_MODEL = os.getenv("LLUMI_MODEL") or "google/gemini-4-neon"
+# Both candidates always think; "low" is their minimum and keeps banter fast.
+ASSISTANT_REASONING_EFFORT = "low"
+ASSISTANT_MAX_TOKENS = 4000  # includes thinking tokens on most providers
+ASSISTANT_MAX_TOOL_ROUNDS = 4
+ASSISTANT_TIMEOUT_SECONDS = 60
+ASSISTANT_TOOL_TIMEOUT_SECONDS = 25
+# Web search: "server_tool" = OpenRouter's openrouter:web_search tool (model decides,
+# provider-native engine); "plugin" = our own web_search tool that makes one search
+# call with OpenRouter's web plugin.
+WEB_SEARCH_MODE = "server_tool"
+WEB_SEARCH_ENGINE = "native"
+WEB_SEARCH_MAX_USES = 3
 
-# Memory system configuration
-MEMORIES_DIR = Path(__file__).parent.parent / "data" / "memories"
-MEMORY_USER_LIMIT = 20  # Max memories per user
-MEMORY_SERVER_LIMIT = 50  # Max server-wide memories
-MEMORY_TEXT_MAX_LENGTH = 200  # Max characters per memory
-MEMORY_INJECTION_ENABLED = False  # Set to True to inject memories into prompts
+# What the assistant sees of the channel.
+CONTEXT_WINDOW_MINUTES = 120  # recent chat older than this is not shown
+CONTEXT_MAX_MESSAGES = 20
+CONTEXT_GAP_MINUTES = 30  # stop at a pause longer than this
+REPLY_CHAIN_DEPTH = 3  # how far up a reply chain to follow (any age)
+MAX_IMAGES_PER_QUESTION = 4
+QUESTION_MAX_CHARS = 20000
 
-# RAG (Retrieval-Augmented Generation) configuration
+# Warnings (out of credits etc.) go to this channel, at most once a day.
+ALERT_CHANNEL_NAME = "strofka-bot"
+
+# ---------------------------------------------------------------------------
+# Server-history search (strofkabot/rag/)
+# ---------------------------------------------------------------------------
 RAG_VECTOR_STORE_DIR = Path(__file__).parent.parent / "data" / "vector_store"
 RAG_EMBEDDING_MODEL = "google/gemini-embedding-001"
-RAG_LLM_MODEL = "google/gemini-2.0-flash-lite-001"
-RAG_RERANK_MODEL = "google/gemini-2.0-flash-lite-001"
-
-# RAG extraction configuration (for !ask integration)
-RAG_EXTRACTION_MODEL = "google/gemini-2.0-flash-lite-001"
-RAG_SEARCH_K = 10  # Number of chunks to retrieve (reranker selects best)
-RAG_EXTRACTION_MAX_TOKENS = 1000
-RAG_MAX_QUERY_VARIANTS = 3  # Max query variants to search in parallel
-RAG_ENABLED = True  # Feature flag to enable/disable RAG in !ask
+HISTORY_SEARCH_K = 8  # conversations returned to the model per search
+HISTORY_SNIPPET_CHARS = 1800  # long conversations are trimmed to their best part
+HISTORY_INDEX_INTERVAL_MINUTES = 60
+HISTORY_INDEX_SETTLE_MINUTES = 60  # conversations younger than this wait for the next run
+VECTOR_INDEX_TYPE = "IVF_PQ"

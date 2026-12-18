@@ -1,13 +1,6 @@
 """Utility functions for the Strofkabot Discord bot."""
 
-from strofkabot.utils.ask_helpers import (
-    build_system_prompt,
-    extract_images_from_messages,
-    fetch_context_messages,
-    format_error_response,
-    prepare_context,
-    split_response,
-)
+from strofkabot.utils.ask_helpers import split_response
 from strofkabot.utils.data_processing import (
     calculate_echo_chamber_metrics,
     calculate_monthly_inflation,
@@ -70,11 +63,6 @@ from strofkabot.utils.visualization import (
 
 __all__ = [
     # Ask helpers
-    "build_system_prompt",
-    "extract_images_from_messages",
-    "fetch_context_messages",
-    "format_error_response",
-    "prepare_context",
     "split_response",
     # Data processing
     "calculate_echo_chamber_metrics",

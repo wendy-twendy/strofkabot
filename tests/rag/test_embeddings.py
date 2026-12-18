@@ -209,45 +209,65 @@ class TestEmbedTexts:
         assert mock_openai.embeddings.create.call_count == 2
 
 
-class TestEmbedQuery:
-    """Tests for embed_query convenience method."""
+class TestEmbedQueries:
+    """Tests for the batched query embedding used by history search."""
 
     @pytest.fixture
     def mock_client(self):
-        """Create a client with mocked AsyncOpenAI."""
+        """Create a client with mocked AsyncOpenAI and a usage sink."""
         with patch("strofkabot.rag.embeddings.AsyncOpenAI") as mock_openai:
             mock_instance = MagicMock()
             mock_openai.return_value = mock_instance
-            client = OpenRouterEmbeddingClient(api_key="test-key")
-            yield client, mock_instance
+            records = []
+            client = OpenRouterEmbeddingClient(api_key="test-key", on_usage=records.append)
+            yield client, mock_instance, records
+
+    @staticmethod
+    def _item(index, value):
+        item = MagicMock()
+        item.index = index
+        item.embedding = [value] * 3072
+        return item
 
     @pytest.mark.asyncio
-    async def test_embed_query_returns_vector(self, mock_client):
-        """embed_query should return a single 3072-dim vector."""
-        client, mock_openai = mock_client
+    async def test_one_call_vectors_in_input_order(self, mock_client):
+        client, mock_openai, records = mock_client
+        response = MagicMock()
+        response.data = [self._item(1, 0.5), self._item(0, 0.25)]  # out of order on purpose
+        response.usage = {"prompt_tokens": 6, "total_tokens": 6, "cost": 0.0000009}
+        mock_openai.embeddings.create = AsyncMock(return_value=response)
 
-        mock_embedding = MagicMock()
-        mock_embedding.embedding = [0.25] * 3072
-        mock_response = MagicMock()
-        mock_response.data = [mock_embedding]
-        mock_response.usage.total_tokens = 3
+        vectors = await client.embed_queries(["first query", "second query"], request_id="r1")
 
-        mock_openai.embeddings.create = AsyncMock(return_value=mock_response)
-
-        vector = await client.embed_query("What does taka think about music?")
-
-        assert len(vector) == 3072
-        assert all(v == 0.25 for v in vector)
+        assert mock_openai.embeddings.create.call_count == 1
+        assert mock_openai.embeddings.create.call_args.kwargs["input"] == [
+            "first query",
+            "second query",
+        ]
+        assert [v[0] for v in vectors] == [0.25, 0.5]
+        assert len(records) == 1
+        rec = records[0]
+        assert (rec.kind, rec.ok, rec.request_id, rec.prompt_tokens) == (
+            "query_embedding",
+            True,
+            "r1",
+            6,
+        )
+        assert rec.cost_usd == pytest.approx(0.0000009)
 
     @pytest.mark.asyncio
-    async def test_embed_query_raises_on_error(self, mock_client):
-        """embed_query should raise exception on API error."""
-        client, mock_openai = mock_client
-
-        mock_openai.embeddings.create = AsyncMock(side_effect=Exception("API error"))
+    async def test_raises_and_records_failure(self, mock_client):
+        client, mock_openai, records = mock_client
+        error = Exception("API error")
+        error.status_code = 402
+        mock_openai.embeddings.create = AsyncMock(side_effect=error)
 
         with pytest.raises(Exception, match="API error"):
-            await client.embed_query("Some query")
+            await client.embed_queries(["some query"])
+
+        assert len(records) == 1
+        assert records[0].ok is False
+        assert records[0].error == "http_402"
 
 
 class TestParallelEmbedding:
@@ -476,7 +496,7 @@ class TestEmbeddingsE2E:
         assert all(-10 < v < 10 for v in emb)  # Reasonable range
 
     @pytest.mark.asyncio
-    async def test_embed_query_real(self):
+    async def test_embed_queries_real(self):
         """Should get real embedding for a query."""
         import os
 
@@ -484,7 +504,7 @@ class TestEmbeddingsE2E:
             pytest.skip("OPENROUTER_API_KEY not set")
 
         client = OpenRouterEmbeddingClient()
-        vector = await client.embed_query("What does taka think about music?")
+        (vector,) = await client.embed_queries(["what do people think about music?"])
 
         assert len(vector) == 3072
         assert all(isinstance(v, float) for v in vector)
