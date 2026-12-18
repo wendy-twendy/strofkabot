@@ -11,6 +11,7 @@ from strofkabot.assistant.context import age_label, build_context
 from strofkabot.assistant.members import Member, MemberDirectory
 from strofkabot.assistant.prompt import (
     SYSTEM_PROMPT,
+    VOICE_SAMPLES,
     render_text,
     render_user_content,
     system_prompt,
@@ -170,6 +171,9 @@ async def test_user_content_with_images():
 
 
 def test_system_prompt_is_fixed():
-    assert system_prompt() == SYSTEM_PROMPT
+    # same text on every call (cacheable): the rules, then the tone examples
+    assert system_prompt() == system_prompt()
+    assert system_prompt().startswith(SYSTEM_PROMPT)
+    assert all(sample in system_prompt() for sample in VOICE_SAMPLES)
     assert "BACKGROUND ONLY" in SYSTEM_PROMPT
     assert "server_history" in SYSTEM_PROMPT and "web_search" in SYSTEM_PROMPT

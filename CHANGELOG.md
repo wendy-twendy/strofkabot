@@ -20,6 +20,7 @@ What changed for people using Llumi on the server.
   - channel names work without accents, and so do Albanian name forms ("Anës" finds Ana).
 - If it can't find something in the history, it says so instead of making it up.
 - When it answers from the history, it says roughly when it was said (month and year).
+- Meaner and more cunning: a sly jab in every reply, even plain facts (the facts stay right). Roasts only use things people really said.
 - `!ask`, @mentions and replies to Llumi work as before, including images and `-nc`.
 
 ### New
