@@ -217,7 +217,7 @@ class TestUpdateUsernames:
         manager.guild = None
         await manager.update_usernames()
 
-        mock_user_stats.update_user_mapping.assert_not_called()
+        manager.db.batch_upsert_user_mappings.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_respects_cooldown(self, task_manager):
@@ -231,7 +231,7 @@ class TestUpdateUsernames:
 
         await manager.update_usernames()
 
-        mock_user_stats.update_user_mapping.assert_not_called()
+        manager.db.batch_upsert_user_mappings.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_updates_all_members(self, task_manager):
@@ -256,7 +256,8 @@ class TestUpdateUsernames:
 
         await manager.update_usernames()
 
-        assert mock_user_stats.update_user_mapping.call_count == 2
+        manager.db.batch_upsert_user_mappings.assert_awaited_once()
+        assert len(manager.db.batch_upsert_user_mappings.call_args.args[0]) == 2
 
     @pytest.mark.asyncio
     async def test_strips_emojis(self, task_manager):
@@ -277,10 +278,10 @@ class TestUpdateUsernames:
         await manager.update_usernames()
 
         # Verify the cleaned name was used (without emojis)
-        call_args = mock_user_stats.update_user_mapping.call_args
-        assert call_args[0][0] == 111  # user_id
+        mapping = manager.db.batch_upsert_user_mappings.call_args.args[0][0]
+        assert mapping[0] == 111  # user_id
         # The cleaned name should not contain emojis
-        cleaned_name = call_args[0][1]
+        cleaned_name = mapping[1]
         assert "🎭" not in cleaned_name
         assert "🎨" not in cleaned_name
 
@@ -1001,3 +1002,15 @@ async def test_text_and_forum_threads_have_independent_history(message_database)
     assert (await db.fetch_user_monthly_stats(2, 2024, 1))[0] == 4
     for tid in (50, 51, 60, 61):
         assert await db.get_last_scanned_timestamp(tid)
+
+
+async def test_sqlite_settings_and_single_username_commit(message_database):
+    db = message_database
+    for pragma, expected in [("journal_mode", "wal"), ("synchronous", 1), ("busy_timeout", 30000)]:
+        async with db.conn.execute(f"PRAGMA {pragma}") as cursor:
+            assert await cursor.fetchone() == (expected,)
+    statements = []
+    await db.conn.set_trace_callback(statements.append)
+    await db.batch_upsert_user_mappings([(1, "one"), (2, "two")])
+    assert statements.count("COMMIT") == 1
+    assert await db.get_username_by_id(2) == "two"

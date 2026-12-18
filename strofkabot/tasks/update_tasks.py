@@ -370,9 +370,11 @@ class BackgroundTaskManager:
             f"Total members: {self.guild.member_count}"
         )
 
-        for member in self.guild.members:
-            clean_name = self._emoji_pattern.sub(r"", member.display_name)
-            await self.user_stats.update_user_mapping(member.id, clean_name)
+        mappings = [
+            (member.id, self._emoji_pattern.sub("", member.display_name))
+            for member in self.guild.members
+        ]
+        await self.db.batch_upsert_user_mappings(mappings)
 
         self.last_username_update = current_time
         self.logger.info(f"Finished updating usernames at {current_time.isoformat()}.")

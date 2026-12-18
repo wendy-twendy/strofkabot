@@ -485,7 +485,7 @@ class TestUpdateUsernames:
         bot = MagicMock()
         db = MagicMock()
         user_stats = MagicMock()
-        user_stats.update_user_mapping = AsyncMock()
+        db.batch_upsert_user_mappings = AsyncMock()
         message_filter = MagicMock()
         logger = logging.getLogger("test")
 
@@ -531,7 +531,8 @@ class TestUpdateUsernames:
 
         await manager.update_usernames()
 
-        assert manager.user_stats.update_user_mapping.call_count == 2
+        manager.db.batch_upsert_user_mappings.assert_awaited_once()
+        assert len(manager.db.batch_upsert_user_mappings.call_args.args[0]) == 2
 
     async def test_strips_emojis_from_names(self, manager):
         """Test that emojis are stripped from display names."""
@@ -551,8 +552,8 @@ class TestUpdateUsernames:
         await manager.update_usernames()
 
         # Check that emoji was stripped
-        call_args = manager.user_stats.update_user_mapping.call_args
-        assert "🎮" not in call_args[0][1]
+        mapping = manager.db.batch_upsert_user_mappings.call_args.args[0][0]
+        assert "🎮" not in mapping[1]
 
 
 class TestCheckPredictions:

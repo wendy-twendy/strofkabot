@@ -148,6 +148,11 @@ class BaseDatabase:
                 raise DatabaseConnectionError(f"Failed to connect to database: {e}") from e
 
             try:
+                await self.conn.executescript("""
+                    PRAGMA journal_mode=WAL;
+                    PRAGMA synchronous=NORMAL;
+                    PRAGMA busy_timeout=30000;
+                """)
                 await self._create_tables()
                 logger.debug("Database tables created/verified")
             except Exception as e:

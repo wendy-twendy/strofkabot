@@ -40,17 +40,18 @@ class StatsMixin:
             stats,
         )
 
-    @transactional
     async def upsert_user_mapping(self, author_id: int, username: str):
-        """Insert or replace user mapping."""
-        await self.ensure_connection()
+        await self.batch_upsert_user_mappings([(author_id, username)])
+
+    @transactional
+    async def batch_upsert_user_mappings(self, mappings: list[tuple[int, str]]):
         current_time = datetime.datetime.now()
-        await self.conn.execute(
+        await self.conn.executemany(
             """
             INSERT OR REPLACE INTO user_mapping (author_id, username, last_updated)
             VALUES (?, ?, ?)
-        """,
-            (author_id, username, current_time),
+            """,
+            [(author_id, username, current_time) for author_id, username in mappings],
         )
 
     async def get_username_by_id(self, author_id: int) -> str | None:
