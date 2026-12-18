@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import datetime
 import logging
 import os
 import signal
@@ -32,7 +33,6 @@ from strofkabot.config import (
     DATABASE_FILE_LOCATION,
     GUILD_ID,
     MEMORIES_DIR,
-    UPDATE_INTERVAL_SECONDS,
 )
 from strofkabot.discord_db import Database
 from strofkabot.memory_store import MemoryStore
@@ -135,7 +135,7 @@ class LlumiBot(commands.Cog):
             if not job.is_running():
                 job.start()
 
-    @tasks.loop(seconds=UPDATE_INTERVAL_SECONDS)
+    @tasks.loop(time=datetime.time(4, tzinfo=datetime.UTC))
     async def update_db_task(self):
         try:
             await self.task_manager.update_db()
@@ -143,6 +143,11 @@ class LlumiBot(commands.Cog):
             await self.task_manager.update_rag_embeddings()
         except Exception:
             self.logger.exception("Error during periodic database update.")
+
+    @update_db_task.before_loop
+    async def scan_on_startup(self):
+        # Finish the incremental startup scan before scheduling the next 04:00 run.
+        await self.update_db_task()
 
     @tasks.loop(hours=24)
     async def update_usernames_task(self):
