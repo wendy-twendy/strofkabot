@@ -148,9 +148,11 @@ class RAGPipeline:
         if self._bm25_index is not None:
             return self._bm25_index
 
-        if self._bm25_persist_path.exists():
+        # Check for both new directory format and legacy pickle format
+        bm25_dir = self._bm25_persist_path.parent / self._bm25_persist_path.stem
+        if bm25_dir.exists() or self._bm25_persist_path.exists():
             logger.info(f"Loading BM25 index from {self._bm25_persist_path}")
-            self._bm25_index = BM25Index.load(self._bm25_persist_path)
+            self._bm25_index = BM25Index.load(self._bm25_persist_path, mmap=True)
             return self._bm25_index
 
         # Auto-build from vector store
@@ -339,6 +341,85 @@ class RAGPipeline:
                 logger.warning(f"Reranking failed: {e}, using original order")
                 results = results[:k]
         elif len(results) > k:
+            results = results[:k]
+
+        return results
+
+    async def keyword_filtered_search(
+        self,
+        query: str,
+        keywords: list[str],
+        k: int = 10,
+        use_reranker: bool = True,
+    ) -> list[SearchResult]:
+        """Search with keyword pre-filtering for unresolved entities.
+
+        Use when query contains names/entities not in the member list.
+        Finds ALL chunks containing the keywords, then ranks by semantic similarity.
+
+        Args:
+            query: The search query for semantic ranking.
+            keywords: List of keywords to filter by (any match).
+            k: Maximum results to return.
+            use_reranker: Whether to apply reranking.
+
+        Returns:
+            List of SearchResult sorted by similarity.
+        """
+        import re
+
+        import numpy as np
+
+        if not keywords:
+            return await self.semantic_search(query, k=k)
+
+        # Step 1: Find all chunks containing any keyword (word boundary matching)
+        df = self.vector_store._table.to_pandas()
+
+        patterns = [re.compile(rf"\b{re.escape(kw)}\b", re.IGNORECASE) for kw in keywords]
+
+        def matches_any(text):
+            return any(p.search(text) for p in patterns)
+
+        mask = df["document"].apply(matches_any)
+        matching_df = df[mask]
+
+        if matching_df.empty:
+            logger.info(f"No chunks match keywords {keywords}, falling back to semantic")
+            return await self.semantic_search(query, k=k)
+
+        logger.info(f"Keyword filter found {len(matching_df)} chunks for {keywords}")
+
+        # Step 2: Compute semantic similarities
+        query_embedding = await self.embedding_client.embed_query(query)
+
+        results = []
+        for _, row in matching_df.iterrows():
+            # Cosine similarity (vectors are normalized)
+            similarity = float(np.dot(query_embedding, row["vector"]))
+            metadata = {
+                col: val for col, val in row.items() if col not in ("id", "vector", "document")
+            }
+            results.append(
+                SearchResult(
+                    chunk_id=row["id"],
+                    document=row["document"],
+                    metadata=metadata,
+                    distance=1 - similarity,
+                )
+            )
+
+        # Step 3: Sort by similarity
+        results.sort(key=lambda x: x.similarity, reverse=True)
+
+        # Step 4: Optional reranking
+        if use_reranker and self.reranker and len(results) > k:
+            try:
+                results = await self.reranker.rerank(query, results, top_k=k)
+            except Exception as e:
+                logger.warning(f"Reranking failed in keyword search: {e}")
+                results = results[:k]
+        else:
             results = results[:k]
 
         return results

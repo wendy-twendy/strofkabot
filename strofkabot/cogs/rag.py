@@ -22,6 +22,7 @@ from strofkabot.config import (
 from strofkabot.rag.embeddings import OpenRouterEmbeddingClient
 from strofkabot.rag.llm_client import RAGLLMClient
 from strofkabot.rag.pipeline import RAGPipeline, RAGResponse
+from strofkabot.rag.reranker import LLMReranker
 from strofkabot.rag.query_rewriter import (
     ConversationMessage,
     MemberInfo,
@@ -86,6 +87,7 @@ class RAGCog(commands.Cog):
                     embedding_client=embedding_client,
                     nicknames=self.nicknames,
                     llm_client=llm_client,
+                    reranker=LLMReranker(),
                     # use_bm25 defaults to False (BM25 index uses ~4GB RAM)
                 )
 
@@ -231,6 +233,7 @@ class RAGCog(commands.Cog):
                             f"QA rewritten: queries={rewritten.rag_queries}, "
                             f"entities={rewritten.detected_entities}, "
                             f"ids={rewritten.resolved_entity_ids}, "
+                            f"unresolved={rewritten.unresolved_entities}, "
                             f"strategy={rewritten.retrieval_strategy}"
                         )
                     except Exception as e:
@@ -291,45 +294,65 @@ class RAGCog(commands.Cog):
         # Use resolved query for answer generation if pronouns were resolved
         question_for_answer = rewritten.resolved_query or original_question
 
-        # Collect results from all query variants
-        all_results = []
-        for query in queries:
-            results = await self.pipeline.semantic_search(
-                query=query,
-                k=5,
-                auto_filter_participants=True,
+        # If unresolved entities detected, use keyword pre-filtering
+        if rewritten.unresolved_entities:
+            self.logger.info(
+                f"Using keyword filter for unresolved entities: {rewritten.unresolved_entities}"
             )
-            all_results.extend(results)
+            unique_results = await self.pipeline.keyword_filtered_search(
+                query=question_for_answer,
+                keywords=rewritten.unresolved_entities,
+                k=10,
+            )
+        else:
+            # Existing logic: semantic search with multiple queries
+            all_results = []
+            for query in queries:
+                results = await self.pipeline.semantic_search(
+                    query=query,
+                    k=10,
+                    auto_filter_participants=True,
+                )
+                all_results.extend(results)
 
-        if not all_results:
+            if not all_results:
+                return RAGResponse(
+                    answer="I couldn't find any relevant information to answer this question.",
+                    sources=[],
+                    query=original_question,
+                    success=True,
+                )
+
+            # Deduplicate by chunk_id, keeping highest similarity
+            seen = {}
+            for r in all_results:
+                if r.chunk_id not in seen or r.similarity > seen[r.chunk_id].similarity:
+                    seen[r.chunk_id] = r
+            unique_results = list(seen.values())
+
+            # Filter by resolved entity IDs if participant_focused strategy
+            if rewritten.retrieval_strategy == "participant_focused" and rewritten.resolved_entity_ids:
+                filtered = []
+                for r in unique_results:
+                    # Check if any resolved entity is in the chunk's participant_ids
+                    participant_ids = r.metadata.get("participant_ids", [])
+                    if any(str(eid) in participant_ids for eid in rewritten.resolved_entity_ids):
+                        filtered.append(r)
+                # Use filtered results if we got any, otherwise fall back to all
+                if filtered:
+                    unique_results = filtered
+
+            # Sort by similarity and take top 10
+            unique_results = sorted(unique_results, key=lambda x: x.similarity, reverse=True)[:10]
+
+        # Handle empty results from keyword search
+        if not unique_results:
             return RAGResponse(
                 answer="I couldn't find any relevant information to answer this question.",
                 sources=[],
                 query=original_question,
                 success=True,
             )
-
-        # Deduplicate by chunk_id, keeping highest similarity
-        seen = {}
-        for r in all_results:
-            if r.chunk_id not in seen or r.similarity > seen[r.chunk_id].similarity:
-                seen[r.chunk_id] = r
-        unique_results = list(seen.values())
-
-        # Filter by resolved entity IDs if participant_focused strategy
-        if rewritten.retrieval_strategy == "participant_focused" and rewritten.resolved_entity_ids:
-            filtered = []
-            for r in unique_results:
-                # Check if any resolved entity is in the chunk's participant_ids
-                participant_ids = r.metadata.get("participant_ids", [])
-                if any(str(eid) in participant_ids for eid in rewritten.resolved_entity_ids):
-                    filtered.append(r)
-            # Use filtered results if we got any, otherwise fall back to all
-            if filtered:
-                unique_results = filtered
-
-        # Sort by similarity and take top 5
-        unique_results = sorted(unique_results, key=lambda x: x.similarity, reverse=True)[:5]
 
         # Generate answer using pipeline's LLM
         context = self.pipeline._build_context(unique_results)

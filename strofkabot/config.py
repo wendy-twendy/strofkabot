@@ -33,10 +33,10 @@ GEMINI_MAX_CONTEXT_MESSAGES = 10
 DISCORD_MAX_MESSAGE_LENGTH = 2000
 GEMINI_USAGE_FILE = Path(__file__).parent.parent / "data" / "gemini_usage.json"
 
-# OpenRouter AI configuration (primary, uses free models)
-OPENROUTER_INFERENCE_MODEL = "google/gemini-3-flash-preview"  # Gemini Flash 3
-OPENROUTER_ROUTER_MODEL = "google/gemini-3-flash-preview"  # Gemini Flash 3 for classification
-OPENROUTER_VISION_MODEL = "google/gemini-3-flash-preview"  # Vision model for images
+# OpenRouter AI configuration (primary)
+OPENROUTER_INFERENCE_MODEL = "google/gemini-3.5-flash"  # Gemini 3.5 Flash
+OPENROUTER_ROUTER_MODEL = "google/gemini-3.5-flash"  # Gemini 3.5 Flash for classification
+OPENROUTER_VISION_MODEL = "google/gemini-3.5-flash"  # Vision model for images
 
 # Memory system configuration
 MEMORIES_DIR = Path(__file__).parent.parent / "data" / "memories"
@@ -53,7 +53,7 @@ RAG_RERANK_MODEL = "google/gemini-2.0-flash-lite-001"
 
 # RAG extraction configuration (for !ask integration)
 RAG_EXTRACTION_MODEL = "google/gemini-2.0-flash-lite-001"
-RAG_SEARCH_K = 5  # Number of chunks to retrieve
-RAG_EXTRACTION_MAX_TOKENS = 500
+RAG_SEARCH_K = 10  # Number of chunks to retrieve (reranker selects best)
+RAG_EXTRACTION_MAX_TOKENS = 1000
 RAG_MAX_QUERY_VARIANTS = 3  # Max query variants to search in parallel
 RAG_ENABLED = True  # Feature flag to enable/disable RAG in !ask

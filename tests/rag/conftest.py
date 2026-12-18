@@ -136,3 +136,62 @@ def test_db_path() -> Path:
 def nicknames_path() -> Path:
     """Path to the nicknames YAML file."""
     return Path(__file__).parent.parent.parent / "data" / "nicknames.yaml"
+
+
+@pytest.fixture
+def test_db_with_messages(tmp_path, sample_messages) -> Path:
+    """Create a test SQLite database with message_history data.
+
+    Returns the path to the database file.
+    """
+    import sqlite3
+
+    db_path = tmp_path / "test_rag.sqlite3"
+    conn = sqlite3.connect(db_path)
+    cursor = conn.cursor()
+
+    # Create message_history table (matching the real schema)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS message_history (
+            id INTEGER PRIMARY KEY,
+            channel_id INTEGER NOT NULL,
+            channel_name TEXT NOT NULL,
+            author_id INTEGER NOT NULL,
+            author_name TEXT NOT NULL,
+            content TEXT NOT NULL,
+            timestamp TEXT NOT NULL,
+            reply_to_id INTEGER,
+            reply_to_author TEXT,
+            reply_to_content TEXT,
+            reactions TEXT DEFAULT '[]'
+        )
+    """)
+
+    # Insert sample messages
+    for msg in sample_messages:
+        cursor.execute(
+            """
+            INSERT INTO message_history
+            (id, channel_id, channel_name, author_id, author_name, content, timestamp,
+             reply_to_id, reply_to_author, reply_to_content, reactions)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                msg.id,
+                msg.channel_id,
+                msg.channel_name,
+                msg.author_id,
+                msg.author_name,
+                msg.content,
+                msg.timestamp.isoformat(),
+                msg.reply_to_id,
+                msg.reply_to_author,
+                msg.reply_to_content,
+                msg.reactions,
+            ),
+        )
+
+    conn.commit()
+    conn.close()
+
+    return db_path

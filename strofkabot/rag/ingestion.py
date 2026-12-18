@@ -683,3 +683,59 @@ class IngestionPipeline:
     def get_progress(self) -> IngestionProgress:
         """Get current progress."""
         return self.progress
+
+    async def ingest_since(
+        self,
+        after_timestamp: datetime.datetime,
+        on_progress: callable | None = None,
+    ) -> tuple[int, datetime.datetime | None]:
+        """Ingest messages added after a given timestamp.
+
+        This is for incremental updates - it only processes new messages
+        and skips BM25 index rebuilding for efficiency.
+
+        Args:
+            after_timestamp: Only process messages after this timestamp.
+            on_progress: Optional callback(stage, current, total) for progress.
+
+        Returns:
+            Tuple of (chunks_added, latest_timestamp).
+            latest_timestamp is None if no messages were processed.
+        """
+        # Load new messages
+        messages = self.load_messages(after_date=after_timestamp)
+
+        if not messages:
+            logger.info(f"No new messages since {after_timestamp.isoformat()}")
+            return 0, None
+
+        logger.info(f"Processing {len(messages)} new messages since {after_timestamp.isoformat()}")
+
+        # Get the latest timestamp for tracking
+        latest_timestamp = max(msg.timestamp for msg in messages)
+
+        # Create chunks
+        chunks = self.create_chunks(messages)
+        if not chunks:
+            logger.info("No chunks created from new messages")
+            return 0, latest_timestamp
+
+        # Generate embeddings
+        if on_progress:
+            on_progress("embedding", 0, len(chunks))
+
+        embeddings = await self.generate_embeddings(chunks)
+
+        # Save to vector store (upsert handles duplicates)
+        self.vector_store.add_chunks(
+            chunk_ids=[c.chunk_id for c in chunks],
+            embeddings=embeddings,
+            documents=[c.formatted_text for c in chunks],
+            metadatas=[c.metadata for c in chunks],
+        )
+
+        logger.info(
+            f"Incremental ingestion complete: {len(chunks)} chunks from {len(messages)} messages"
+        )
+
+        return len(chunks), latest_timestamp

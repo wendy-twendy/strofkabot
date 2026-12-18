@@ -167,6 +167,7 @@ class TestAskQuestion:
         ctx.message.attachments = []
         ctx.message.guild = MagicMock()
         ctx.message.guild.name = "Test Guild"
+        ctx.message.reply = AsyncMock()
         ctx.channel = MagicMock()
         ctx.channel.name = "test-channel"
         ctx.channel.send = AsyncMock()
@@ -266,8 +267,8 @@ class TestAskQuestion:
         ):
             await cog.ask_question.callback(cog, mock_ctx, question="Test question")
 
-        # Should send the response via channel (from _handle_ask)
-        mock_ctx.channel.send.assert_called_with("This is the AI response")
+        # Should reply to the message (from _handle_ask)
+        mock_ctx.message.reply.assert_called_with("This is the AI response")
 
     async def test_falls_back_to_gemini_on_openrouter_failure(self, cog, mock_ctx):
         """Test that Gemini is used as fallback when OpenRouter fails."""
@@ -305,7 +306,7 @@ class TestAskQuestion:
         ):
             await cog.ask_question.callback(cog, mock_ctx, question="Test question")
 
-        mock_ctx.channel.send.assert_called_with("Gemini response")
+        mock_ctx.message.reply.assert_called_with("Gemini response")
 
     async def test_handles_rate_limit_error(self, cog, mock_ctx):
         """Test that rate limit error is handled."""
@@ -343,7 +344,7 @@ class TestAskQuestion:
         ):
             await cog.ask_question.callback(cog, mock_ctx, question="Test question")
 
-        assert "wait" in mock_ctx.channel.send.call_args[0][0].lower()
+        assert "wait" in mock_ctx.message.reply.call_args[0][0].lower()
 
     async def test_handles_unexpected_exception(self, cog, mock_ctx):
         """Test that unexpected exceptions are handled."""
@@ -370,8 +371,8 @@ class TestAskQuestion:
         ):
             await cog.ask_question.callback(cog, mock_ctx, question="Test question")
 
-        # Should send an error response via channel
-        mock_ctx.channel.send.assert_called()
+        # Should reply with an error response
+        mock_ctx.message.reply.assert_called()
 
     async def test_includes_images_from_recent_messages(self, cog, mock_ctx):
         """Test that images from recent messages are included."""
@@ -412,8 +413,130 @@ class TestAskQuestion:
         # Check that images were passed to the client
         call_args = mock_openrouter.ask_with_context.call_args
         assert call_args[1]["images"] == mock_images
-        # Also verify response was sent via channel
-        mock_ctx.channel.send.assert_called_with("Response")
+        # Also verify response was sent as a reply
+        mock_ctx.message.reply.assert_called_with("Response")
+
+    async def test_nc_flag_skips_context_fetch(self, cog, mock_ctx):
+        """Test that -nc flag skips fetching context messages."""
+        mock_openrouter = MagicMock()
+        mock_response = MagicMock()
+        mock_response.success = True
+        mock_response.text = "Response without context"
+        mock_response.model_used = "test-model"
+        mock_response.search_used = False
+        mock_response.thinking_used = False
+        mock_openrouter.ask_with_context = AsyncMock(return_value=mock_response)
+        mock_openrouter.classify_query = AsyncMock(return_value=None)
+
+        mock_fetch_context = AsyncMock(return_value=[])
+        mock_prepare_context = AsyncMock(return_value=[])
+
+        with (
+            patch.object(type(cog), "openrouter_client", property(lambda self: mock_openrouter)),
+            patch.object(type(cog), "gemini_client", property(lambda self: None)),
+            patch(
+                "strofkabot.cogs.ai.fetch_context_messages",
+                mock_fetch_context,
+            ),
+            patch("strofkabot.cogs.ai.prepare_context", mock_prepare_context),
+            patch(
+                "strofkabot.cogs.ai.extract_images_from_messages",
+                new_callable=AsyncMock,
+                return_value=[],
+            ),
+            patch(
+                "strofkabot.cogs.ai.extract_urls_from_messages",
+                new_callable=AsyncMock,
+                return_value=[],
+            ),
+        ):
+            await cog.ask_question.callback(cog, mock_ctx, question="-nc Test question")
+
+        # fetch_context_messages and prepare_context should NOT be called
+        mock_fetch_context.assert_not_called()
+        mock_prepare_context.assert_not_called()
+        # Response should still be sent as a reply
+        mock_ctx.message.reply.assert_called_with("Response without context")
+
+    async def test_nc_flag_removes_flag_from_question(self, cog, mock_ctx):
+        """Test that -nc flag is removed from the question text."""
+        mock_openrouter = MagicMock()
+        mock_response = MagicMock()
+        mock_response.success = True
+        mock_response.text = "Response"
+        mock_response.model_used = "test-model"
+        mock_response.search_used = False
+        mock_response.thinking_used = False
+        mock_openrouter.ask_with_context = AsyncMock(return_value=mock_response)
+        mock_openrouter.classify_query = AsyncMock(return_value=None)
+
+        with (
+            patch.object(type(cog), "openrouter_client", property(lambda self: mock_openrouter)),
+            patch.object(type(cog), "gemini_client", property(lambda self: None)),
+            patch(
+                "strofkabot.cogs.ai.fetch_context_messages",
+                new_callable=AsyncMock,
+                return_value=[],
+            ),
+            patch("strofkabot.cogs.ai.prepare_context", new_callable=AsyncMock, return_value=[]),
+            patch(
+                "strofkabot.cogs.ai.extract_images_from_messages",
+                new_callable=AsyncMock,
+                return_value=[],
+            ),
+            patch(
+                "strofkabot.cogs.ai.extract_urls_from_messages",
+                new_callable=AsyncMock,
+                return_value=[],
+            ),
+        ):
+            await cog.ask_question.callback(cog, mock_ctx, question="-nc What is Python?")
+
+        # Verify the question passed to ask_with_context has -nc removed
+        call_args = mock_openrouter.ask_with_context.call_args
+        assert call_args[1]["question"] == "What is Python?"
+        assert "-nc" not in call_args[1]["question"]
+
+    async def test_nc_flag_anywhere_in_question(self, cog, mock_ctx):
+        """Test that -nc flag works anywhere in the question."""
+        mock_openrouter = MagicMock()
+        mock_response = MagicMock()
+        mock_response.success = True
+        mock_response.text = "Response"
+        mock_response.model_used = "test-model"
+        mock_response.search_used = False
+        mock_response.thinking_used = False
+        mock_openrouter.ask_with_context = AsyncMock(return_value=mock_response)
+        mock_openrouter.classify_query = AsyncMock(return_value=None)
+
+        mock_fetch_context = AsyncMock(return_value=[])
+
+        with (
+            patch.object(type(cog), "openrouter_client", property(lambda self: mock_openrouter)),
+            patch.object(type(cog), "gemini_client", property(lambda self: None)),
+            patch(
+                "strofkabot.cogs.ai.fetch_context_messages",
+                mock_fetch_context,
+            ),
+            patch("strofkabot.cogs.ai.prepare_context", new_callable=AsyncMock, return_value=[]),
+            patch(
+                "strofkabot.cogs.ai.extract_images_from_messages",
+                new_callable=AsyncMock,
+                return_value=[],
+            ),
+            patch(
+                "strofkabot.cogs.ai.extract_urls_from_messages",
+                new_callable=AsyncMock,
+                return_value=[],
+            ),
+        ):
+            await cog.ask_question.callback(cog, mock_ctx, question="What is Python? -nc")
+
+        # fetch_context_messages should NOT be called (flag detected)
+        mock_fetch_context.assert_not_called()
+        # Question should have -nc removed
+        call_args = mock_openrouter.ask_with_context.call_args
+        assert call_args[1]["question"] == "What is Python?"
 
 
 class TestOnMessageMention:
@@ -452,6 +575,7 @@ class TestOnMessageMention:
         message.channel.typing = MagicMock(
             return_value=AsyncMock(__aenter__=AsyncMock(), __aexit__=AsyncMock())
         )
+        message.reply = AsyncMock()
         return message
 
     async def test_ignores_bot_messages(self, cog, mock_message):
@@ -523,8 +647,8 @@ class TestOnMessageMention:
         ):
             await cog.on_message(mock_message)
 
-        # Verify response was sent
-        mock_message.channel.send.assert_called_with("The weather is sunny")
+        # Verify response was sent as a reply
+        mock_message.reply.assert_called_with("The weather is sunny")
         # Verify correct question was extracted (without mention)
         call_args = mock_openrouter.ask_with_context.call_args
         assert call_args[1]["question"] == "What is the weather?"

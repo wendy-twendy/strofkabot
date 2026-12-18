@@ -43,6 +43,7 @@ class RewrittenQuery:
     rag_queries: list[str]
     detected_entities: list[str]
     resolved_entity_ids: list[int] = field(default_factory=list)
+    unresolved_entities: list[str] = field(default_factory=list)
     temporal_filter: dict | None = None
     retrieval_strategy: str = "semantic"
     excluded_entities: list[str] = field(default_factory=list)
@@ -93,6 +94,12 @@ OUTPUT FIELDS:
    - Rewrite "that/it" with the actual topic being discussed
    - Example: After "Taka: AI is cool" + "Dave: He's optimistic", "What did he say?" -> "What did Taka say?"
    - null if no pronouns to resolve
+
+8. unresolved_entities (array): Names/nicknames detected but NOT found in member list:
+   - Include names that appear to be usernames, nicknames, or proper nouns referring to people
+   - Only include if they seem like Discord users (not general nouns like "music" or "games")
+   - Example: "What does sanjuni think?" where sanjuni not in members -> ["sanjuni"]
+   - Empty array if all detected names matched members or no person names detected
 
 Output ONLY valid JSON."""
 
@@ -237,6 +244,7 @@ async def rewrite_query(
             rag_queries=rag_queries,
             detected_entities=result.get("detected_entities", []),
             resolved_entity_ids=resolved_ids,
+            unresolved_entities=result.get("unresolved_entities", []),
             temporal_filter=result.get("temporal_filter"),
             retrieval_strategy=result.get("retrieval_strategy", "semantic"),
             excluded_entities=result.get("excluded_entities", []),
@@ -250,6 +258,7 @@ async def rewrite_query(
             rag_queries=[question],
             detected_entities=[],
             resolved_entity_ids=[],
+            unresolved_entities=[],
             temporal_filter=None,
             retrieval_strategy="semantic",
             excluded_entities=[],

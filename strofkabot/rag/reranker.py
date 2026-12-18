@@ -150,6 +150,9 @@ Each score should be an integer from 0 (completely irrelevant) to 10 (highly rel
                 },
             )
 
+            if not response.choices or not response.choices[0].message:
+                logger.warning("LLM reranking returned empty response, using original order")
+                return [r.similarity for r in results]
             text = response.choices[0].message.content
             if text:
                 # Parse JSON array from response

@@ -23,7 +23,7 @@ GUIDELINES:
 - Include speaker names and approximate dates for attribution
 - Summarize discussions if asking about a topic
 - If context doesn't contain relevant info, say so clearly
-- Keep extraction focused and concise (max 500 tokens)
+- Keep extraction focused and concise (max 1000 tokens)
 - Use same language as the question
 
 FORMAT:
@@ -107,6 +107,13 @@ async def extract_relevant_context(
             },
         )
 
+        if not response.choices or not response.choices[0].message:
+            return ExtractionResult(
+                text="",
+                success=False,
+                error_message="Empty response from extraction model",
+                sources_used=len(search_results),
+            )
         text = response.choices[0].message.content
         if text:
             return ExtractionResult(

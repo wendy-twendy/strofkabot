@@ -30,6 +30,7 @@ from strofkabot.rag.query_rewriter import (
     MemberInfo,
     rewrite_query,
 )
+from strofkabot.rag.reranker import LLMReranker
 from strofkabot.url_extractor import extract_urls_from_messages, format_url_context
 from strofkabot.utils import (
     build_system_prompt,
@@ -143,6 +144,7 @@ class AICog(commands.Cog):
                     vector_store_dir=RAG_VECTOR_STORE_DIR,
                     embedding_client=OpenRouterEmbeddingClient(),
                     nicknames=self._nicknames,
+                    reranker=LLMReranker(),
                 )
                 self.logger.info("RAG pipeline initialized")
             except Exception as e:
@@ -297,6 +299,7 @@ class AICog(commands.Cog):
         self,
         message: discord.Message,
         question: str,
+        skip_context: bool = False,
     ) -> None:
         """Core logic for answering questions with AI.
 
@@ -305,6 +308,7 @@ class AICog(commands.Cog):
         Args:
             message: The Discord message containing the question.
             question: The question text to answer.
+            skip_context: If True, skip fetching previous messages as context.
         """
         channel = message.channel
         author = message.author
@@ -313,17 +317,19 @@ class AICog(commands.Cog):
 
         async with channel.typing():
             try:
-                # Fetch ALL context messages (for conversation history)
-                messages = await fetch_context_messages(
-                    channel,
-                    exclude_message_id=message.id,
-                    limit=GEMINI_MAX_CONTEXT_MESSAGES,
-                )
-
-                # Prepare text context from all messages
-                context_dicts = await prepare_context(
-                    messages, self._nicknames, bot_user_id=self.bot.user.id
-                )
+                # Fetch context messages (skip if -nc flag used)
+                if skip_context:
+                    messages = []
+                    context_dicts = []
+                else:
+                    messages = await fetch_context_messages(
+                        channel,
+                        exclude_message_id=message.id,
+                        limit=GEMINI_MAX_CONTEXT_MESSAGES,
+                    )
+                    context_dicts = await prepare_context(
+                        messages, self._nicknames, bot_user_id=self.bot.user.id
+                    )
 
                 # Extract images from: command message + last 5 context messages
                 recent_messages = [message]
@@ -443,21 +449,24 @@ class AICog(commands.Cog):
 
                 # No response from either client
                 if response is None:
-                    await channel.send(format_error_response("config"))
+                    await message.reply(format_error_response("config"))
                     return
 
                 if not response.success:
                     provider = "Gemini" if used_fallback else "OpenRouter"
                     self.logger.error(f"{provider} error: {response.error_message}")
                     if "rate" in (response.error_message or "").lower():
-                        await channel.send(format_error_response("rate_limit"))
+                        await message.reply(format_error_response("rate_limit"))
                     else:
-                        await channel.send(format_error_response("api", response.error_message))
+                        await message.reply(format_error_response("api", response.error_message))
                     return
 
                 chunks = split_response(response.text)
-                for chunk in chunks:
-                    await channel.send(chunk)
+                for i, chunk in enumerate(chunks):
+                    if i == 0:
+                        await message.reply(chunk)
+                    else:
+                        await channel.send(chunk)
 
                 self.logger.info(
                     f"Ask completed for {author} using model {response.model_used}"
@@ -478,7 +487,7 @@ class AICog(commands.Cog):
 
             except Exception:
                 self.logger.exception("Unexpected error in ask handler")
-                await channel.send(format_error_response("api"))
+                await message.reply(format_error_response("api"))
 
     async def _extract_and_save_memories(
         self,
@@ -634,12 +643,13 @@ class AICog(commands.Cog):
 
     @commands.command(
         name="ask",
-        help="Ask a question with AI assistance. Uses recent chat context and web search.",
+        help="Ask a question with AI assistance. Uses recent chat context and web search. Use -nc to skip chat context.",
     )
     async def ask_question(self, ctx: commands.Context, *, question: str = ""):
         """Answer a question using AI with conversation context.
 
         Usage: !ask <your question>
+               !ask -nc <your question>  (no context - skips chat history)
 
         The bot will consider the last 10 messages in the channel as context,
         including any images. It can also search the web for current information.
@@ -656,6 +666,11 @@ class AICog(commands.Cog):
             return
 
         async with channel_lock:
+            # Parse -nc flag (no context)
+            skip_context = "-nc" in question
+            if skip_context:
+                question = question.replace("-nc", "").strip()
+
             if not question.strip():
                 await ctx.send(format_error_response("no_question"))
                 return
@@ -670,7 +685,7 @@ class AICog(commands.Cog):
                 return
 
             self.logger.info(f"Ask command from {ctx.author}: {question[:50]}...")
-            await self._handle_ask(ctx.message, question)
+            await self._handle_ask(ctx.message, question, skip_context=skip_context)
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message) -> None:

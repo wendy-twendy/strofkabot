@@ -6,6 +6,7 @@ from retrieved context.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from dataclasses import dataclass
@@ -57,6 +58,7 @@ class RAGLLMClient:
         system_prompt: str | None = None,
         max_tokens: int = 1500,
         temperature: float = 0.7,
+        max_retries: int = 3,
     ) -> LLMResponse:
         """Generate an answer to a question using retrieved context.
 
@@ -66,6 +68,7 @@ class RAGLLMClient:
             system_prompt: Optional custom system prompt.
             max_tokens: Maximum tokens in response.
             temperature: Sampling temperature.
+            max_retries: Maximum retry attempts on failure.
 
         Returns:
             LLMResponse with the generated answer.
@@ -77,57 +80,62 @@ class RAGLLMClient:
             {"role": "system", "content": system_prompt},
             {
                 "role": "user",
-                "content": f"""Based on the following conversation history from a Discord server, answer the question.
-
-<context>
+                "content": f"""<context>
 {context}
 </context>
 
-<question>
-{question}
-</question>
+Question: {question}
 
-Answer based ONLY on what's in the context. If the context doesn't contain enough information, say so. Be concise but complete.""",
+Write a cohesive summary paragraph. Do not list individual quotes or statements.""",
             },
         ]
 
-        try:
-            response = await self._client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                extra_body={
-                    "HTTP-Referer": "https://github.com/strofkabot",
-                    "X-Title": "StrofkaBot RAG",
-                },
-            )
-
-            text = response.choices[0].message.content
-            tokens = response.usage.total_tokens if response.usage else None
-
-            if text:
-                return LLMResponse(
-                    text=text,
-                    success=True,
-                    model_used=self.model,
-                    tokens_used=tokens,
-                )
-            else:
-                return LLMResponse(
-                    text="",
-                    success=False,
-                    error_message="No text response from model",
-                    model_used=self.model,
+        last_error = None
+        for attempt in range(max_retries):
+            try:
+                response = await self._client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    extra_body={
+                        "HTTP-Referer": "https://github.com/strofkabot",
+                        "X-Title": "StrofkaBot RAG",
+                    },
                 )
 
-        except Exception as e:
-            logger.exception("LLM generation error")
-            return LLMResponse(
-                text="",
-                success=False,
-                error_message=str(e),
-            )
+                # Check for valid response
+                if response and response.choices and response.choices[0]:
+                    text = response.choices[0].message.content if response.choices[0].message else None
+                    if text:
+                        tokens = response.usage.total_tokens if response.usage else None
+                        return LLMResponse(
+                            text=text,
+                            success=True,
+                            model_used=self.model,
+                            tokens_used=tokens,
+                        )
+
+                # Empty response - retry
+                last_error = "Empty response from model"
+                logger.warning(f"LLM attempt {attempt + 1}/{max_retries}: empty response, retrying...")
+
+            except Exception as e:
+                last_error = str(e)
+                logger.warning(f"LLM attempt {attempt + 1}/{max_retries} failed: {e}")
+
+            # Wait before retry (exponential backoff: 1s, 2s, 4s)
+            if attempt < max_retries - 1:
+                await asyncio.sleep(2 ** attempt)
+
+        # All retries failed
+        logger.error(f"LLM generation failed after {max_retries} attempts: {last_error}")
+        return LLMResponse(
+            text="",
+            success=False,
+            error_message=f"Failed after {max_retries} attempts: {last_error}",
+            model_used=self.model,
+        )
 
     async def generate_user_insight(
         self,
@@ -190,6 +198,13 @@ Use a casual, friendly tone. Include specific examples when possible."""
                 },
             )
 
+            if not response.choices or not response.choices[0].message:
+                return LLMResponse(
+                    text="",
+                    success=False,
+                    error_message="Empty response from model",
+                    model_used=self.model,
+                )
             text = response.choices[0].message.content
             tokens = response.usage.total_tokens if response.usage else None
 
@@ -270,6 +285,13 @@ If there's Albanian content, you can mix Albanian and English naturally."""
                 },
             )
 
+            if not response.choices or not response.choices[0].message:
+                return LLMResponse(
+                    text="",
+                    success=False,
+                    error_message="Empty response from model",
+                    model_used=self.model,
+                )
             text = response.choices[0].message.content
             tokens = response.usage.total_tokens if response.usage else None
 
@@ -298,14 +320,11 @@ If there's Albanian content, you can mix Albanian and English naturally."""
 
     def _default_system_prompt(self) -> str:
         """Default system prompt for RAG answer generation."""
-        return """You are a helpful assistant answering questions about conversations from a Discord server called "Strofka".
-The server is Albanian, so messages are often in Albanian or a mix of Albanian and English.
-Users have nicknames that are referenced in the context.
+        return """You answer questions about a Discord server's conversation history (Albanian/English).
 
-Guidelines:
-- Answer based ONLY on the provided context
-- If the context doesn't have the answer, say "I couldn't find information about that in the conversation history"
-- Be concise and direct
-- Reference specific messages or users when relevant
-- Maintain the casual, friendly tone of Discord chat
-- For Albanian content, you can respond in Albanian or English based on the question language"""
+Critical rules:
+- Write a cohesive summary paragraph - NEVER list disconnected quotes or statements
+- Describe patterns, themes, personality traits - don't enumerate individual messages
+- NEVER mention: channel names, URLs, links, "shared a link", "[no text]"
+- If context lacks substantive content, say "Not enough information found."
+- Base answer ONLY on provided context"""

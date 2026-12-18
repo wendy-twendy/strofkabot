@@ -16,6 +16,7 @@ from strofkabot.cogs import (
     AICog,
     EconomicsCog,
     EntertainmentCog,
+    LinkCleanerCog,
     NetworkCog,
     RAGCog,
     UserStatsCog,
@@ -96,6 +97,9 @@ class LlumiBot(commands.Cog):
         rag_cog = RAGCog(self.bot, self.db, self.logger)
         await self.bot.add_cog(rag_cog)
 
+        link_cleaner_cog = LinkCleanerCog(self.bot, self.logger)
+        await self.bot.add_cog(link_cleaner_cog)
+
         self.logger.info("All cogs loaded successfully")
 
     async def cog_unload(self):
@@ -127,6 +131,8 @@ class LlumiBot(commands.Cog):
     async def update_db_task(self):
         try:
             await self.task_manager.update_db()
+            # Update RAG embeddings after DB update succeeds
+            await self.task_manager.update_rag_embeddings()
         except Exception:
             self.logger.exception("Error during periodic database update.")
 

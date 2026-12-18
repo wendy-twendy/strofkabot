@@ -79,6 +79,13 @@ class TestBM25Result:
         assert result.score == 2.5
         assert result.document == "Some text content"
 
+    def test_document_defaults_to_none(self):
+        """document should default to None."""
+        result = BM25Result(chunk_id="chunk-123", score=2.5)
+        assert result.chunk_id == "chunk-123"
+        assert result.score == 2.5
+        assert result.document is None
+
 
 class TestBM25IndexInit:
     """Tests for BM25Index initialization."""
@@ -187,11 +194,11 @@ class TestBM25IndexSearch:
         if results_lower and results_upper:
             assert results_lower[0].chunk_id == results_upper[0].chunk_id
 
-    def test_result_includes_document(self, sample_index):
-        """Results should include original document text."""
+    def test_result_document_is_none(self, sample_index):
+        """Results should have document=None (fetch from LanceDB if needed)."""
         results = sample_index.search("music")
         assert len(results) > 0
-        assert "music" in results[0].document.lower()
+        assert results[0].document is None
 
 
 class TestBM25IndexPersistence:
@@ -245,6 +252,42 @@ class TestBM25IndexPersistence:
         with pytest.raises(FileNotFoundError):
             BM25Index.load(Path("/nonexistent/path/index.pkl"))
 
+    def test_load_with_mmap(self):
+        """Should load with memory mapping for low RAM usage."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "bm25_index.pkl"
+
+            index = BM25Index()
+            index.build_index(
+                chunk_ids=["c1", "c2"],
+                documents=["hello world", "goodbye world"],
+            )
+            index.save(path)
+
+            # Load with explicit mmap=True
+            loaded = BM25Index.load(path, mmap=True)
+            assert loaded.count() == 2
+
+            # Should still be searchable
+            results = loaded.search("hello")
+            assert len(results) > 0
+
+    def test_load_without_mmap(self):
+        """Should load without memory mapping."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "bm25_index.pkl"
+
+            index = BM25Index()
+            index.build_index(
+                chunk_ids=["c1", "c2"],
+                documents=["hello world", "goodbye world"],
+            )
+            index.save(path)
+
+            # Load with mmap=False
+            loaded = BM25Index.load(path, mmap=False)
+            assert loaded.count() == 2
+
     def test_save_creates_parent_dirs(self):
         """Should create parent directories when saving."""
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -254,57 +297,28 @@ class TestBM25IndexPersistence:
             index.build_index(chunk_ids=["c1"], documents=["test"])
             index.save(path)
 
-            assert path.exists()
+            # New format saves to directory (path.stem)
+            save_dir = path.parent / path.stem
+            assert save_dir.exists()
+            assert (save_dir / "chunk_ids.json").exists()
 
 
 class TestBM25IndexAddDocuments:
     """Tests for incremental document addition."""
 
-    def test_add_documents(self):
-        """Should add new documents to existing index."""
+    def test_add_documents_raises_not_implemented(self):
+        """add_documents should raise NotImplementedError (bm25s limitation)."""
         index = BM25Index()
         index.build_index(
             chunk_ids=["c1"],
             documents=["hello world"],
         )
-        assert index.count() == 1
 
-        index.add_documents(
-            chunk_ids=["c2", "c3"],
-            documents=["goodbye world", "hello there"],
-        )
-        assert index.count() == 3
-        assert set(index.get_chunk_ids()) == {"c1", "c2", "c3"}
-
-    def test_add_documents_searchable(self):
-        """Added documents should be searchable."""
-        # Start with 3 documents to avoid BM25 IDF edge cases
-        index = BM25Index()
-        index.build_index(
-            chunk_ids=["c1", "c2", "c3"],
-            documents=[
-                "hello wonderful amazing world today",
-                "random text content here now",
-                "more filler documents needed",
-            ],
-        )
-
-        index.add_documents(
-            chunk_ids=["c4"],
-            documents=["goodbye special unique friend forever"],
-        )
-
-        results = index.search("special unique")
-        assert len(results) >= 1
-        assert results[0].chunk_id == "c4"
-
-    def test_add_documents_mismatched_raises(self):
-        """Should raise error if lengths don't match."""
-        index = BM25Index()
-        index.build_index(chunk_ids=["c1"], documents=["test"])
-
-        with pytest.raises(ValueError, match="same length"):
-            index.add_documents(chunk_ids=["c2", "c3"], documents=["only one"])
+        with pytest.raises(NotImplementedError, match="Incremental add not supported"):
+            index.add_documents(
+                chunk_ids=["c2", "c3"],
+                documents=["goodbye world", "hello there"],
+            )
 
 
 class TestBM25IndexAlbanianContent:
