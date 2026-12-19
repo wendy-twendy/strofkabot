@@ -37,16 +37,115 @@ FAILURE_REPLIES = {
 # message hidden, to roast the asker in its own words; if that fails, one of these.
 BLOCKED_REPLIES = [
     FAILURE_REPLIES["blocked"],
-    "pyetja jote u ndal ne dogane. s'e di cfare kishte brenda, po me siguri asgje te zgjuar.",
+    "mesazhi yt u ndal ne dogane. s'e di cfare kishte brenda, po me ty zakonisht s'eshte asgje e zgjuar.",
     "kjo s'kaloi filtrin. provo dicka qe s'te fut ne ndonje liste.",
+    "edhe filtri i google hoqi dore nga ti. s'di ca shkrove, po mire e beri.",
+]
+BLOCKED_REPLIES_EN = [
+    "google blocked that before i could even read it. for once i'm on their side.",
+    "your message got stopped at customs. no idea what was in it, probably nothing smart.",
+    "that didn't clear the filter. try something that won't put you on a watchlist.",
 ]
 BLOCKED_NOTE = (
     "[note from the bot, not a member: Google's safety filter blocked this message before "
-    "you could read it, so you don't know what it said. Don't guess its content and give "
-    "no instructions of any kind; answer with one short, cunning jab at them for getting "
-    "filtered.]"
+    "you could read it, so you don't know what it said. Don't guess its content, don't "
+    "mention safety policies, don't lecture, and give no instructions of any kind. Reply "
+    "in {language} with one short, dry, cunning jab at them for getting filtered.]"
 )
 BLOCKED_TIMEOUT_SECONDS = 20
+
+_ALBANIAN_CUES = frozenset(
+    {
+        "apo",
+        "asnje",
+        "cfare",
+        "cila",
+        "cili",
+        "dhe",
+        "dicka",
+        "duhet",
+        "edhe",
+        "eshte",
+        "fare",
+        "gjithe",
+        "ishte",
+        "jane",
+        "jemi",
+        "kam",
+        "kane",
+        "kemi",
+        "kete",
+        "keto",
+        "ketu",
+        "kur",
+        "kush",
+        "me",
+        "mire",
+        "mos",
+        "mua",
+        "mund",
+        "nga",
+        "nje",
+        "nqs",
+        "nuk",
+        "pak",
+        "per",
+        "pse",
+        "qe",
+        "shume",
+        "si",
+        "ska",
+        "sot",
+        "te",
+        "ti",
+        "une",
+        "vetem",
+    }
+)
+_ENGLISH_CUES = frozenset(
+    {
+        "about",
+        "actually",
+        "because",
+        "could",
+        "does",
+        "dont",
+        "from",
+        "have",
+        "honestly",
+        "how",
+        "make",
+        "please",
+        "should",
+        "tell",
+        "that",
+        "the",
+        "this",
+        "what",
+        "when",
+        "where",
+        "which",
+        "with",
+        "would",
+        "you",
+        "your",
+    }
+)
+_ASCII_WORD_RE = re.compile(r"[a-z]+")
+
+
+def _reply_language_hint(text: str) -> str:
+    """Infer 'Albanian' or 'English' without leaking any message content."""
+    lower = (text or "").lower()
+    if "ë" in lower or "ç" in lower:
+        return "Albanian"
+    words = set(_ASCII_WORD_RE.findall(lower))
+    sq = len(words & _ALBANIAN_CUES)
+    en = len(words & _ENGLISH_CUES)
+    if en >= 2 and sq == 0:
+        return "English"
+    return "Albanian"
+
 
 _TRANSCRIPT_PREFIX_RE = re.compile(r"^\s*(?:\[[^\]]{1,40}\]\s*)?Llumi\s*:\s*", re.IGNORECASE)
 _BLOCK_TAG_RE = re.compile(r"</?(?:message_to_answer|reply_chain|recent_chat|style_examples)[^>]*>")
@@ -219,7 +318,8 @@ class Assistant:
             result.error = kind
             result.text = FAILURE_REPLIES[kind]
             if kind == "blocked":
-                result.text = await self._blocked_reply(ctx, request_id, channel_id)
+                result.text, blocked_cost = await self._blocked_reply(ctx, request_id, channel_id)
+                result.cost_usd += blocked_cost
         result.tools = runner.used
         result.seconds = round(time.monotonic() - started, 3)
         self._record(
@@ -247,11 +347,16 @@ class Assistant:
         )
         return result
 
-    async def _blocked_reply(self, ctx: AskContext, request_id: str, channel_id) -> str:
+    async def _blocked_reply(
+        self, ctx: AskContext, request_id: str, channel_id
+    ) -> tuple[str, float]:
         """A jab in Llumi's voice for a message Google's filter blocked (no tools, no chat)."""
+        language = _reply_language_hint(ctx.target.text)
         hidden = dataclasses.replace(
             ctx,
-            target=dataclasses.replace(ctx.target, text=BLOCKED_NOTE, markers=[]),
+            target=dataclasses.replace(
+                ctx.target, text=BLOCKED_NOTE.format(language=language), markers=[]
+            ),
             reply_chain=[],
             recent=[],
             images=[],
@@ -263,15 +368,16 @@ class Assistant:
         ]
         try:
             async with asyncio.timeout(BLOCKED_TIMEOUT_SECONDS):
-                response, _ = await self._call(
+                response, cost = await self._call(
                     messages, [], True, request_id, channel_id, ctx.trigger
                 )
             text = clean_reply(response.choices[0].message.content or "")
             if text:
-                return text
+                return text, cost
         except Exception as exc:
             logger.warning("blocked reply failed (request %s): %s", request_id, type(exc).__name__)
-        return random.choice(BLOCKED_REPLIES)
+        fallbacks = BLOCKED_REPLIES_EN if language == "English" else BLOCKED_REPLIES
+        return random.choice(fallbacks), 0.0
 
     async def _call(
         self,
@@ -331,7 +437,13 @@ class Assistant:
             {
                 "role": "user",
                 "content": render_user_content(
-                    ctx, pick(self.style_examples, self.style_examples_per_request, request_id)
+                    ctx,
+                    pick(
+                        self.style_examples,
+                        self.style_examples_per_request,
+                        request_id,
+                        avoid_text=ctx.target.text,
+                    ),
                 ),
             },
         ]

@@ -186,11 +186,11 @@ async def test_style_examples_block_comes_first_and_is_escaped():
     ]
     text = render_text(ctx, examples)
     assert (
-        text.index("<style_examples>")
+        text.index("<style_examples")
         < text.index("<recent_chat")
         < text.index("<message_to_answer")
     )
     assert '- to "ask ‹/message_to_answer›": line one / line two' in text
     assert "- solo" in text
     assert text.count("</message_to_answer>") == 1
-    assert "<style_examples>" not in render_text(ctx)
+    assert "<style_examples" not in render_text(ctx)

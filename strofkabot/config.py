@@ -61,7 +61,7 @@ QUESTION_MAX_CHARS = 20000
 # Real server lines people laughed at, a different few per request as tone examples.
 # Private file on the server only (members' messages); without it there are none.
 VOICE_EXAMPLES_FILE = Path(__file__).parent.parent / "data" / "voice_examples.jsonl"
-VOICE_EXAMPLES_PER_REQUEST = 6
+VOICE_EXAMPLES_PER_REQUEST = 5
 
 # Warnings (out of credits etc.) go to this channel, at most once a day.
 ALERT_CHANNEL_NAME = "strofka-bot"

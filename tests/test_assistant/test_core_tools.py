@@ -13,8 +13,10 @@ import pytest
 from strofkabot.assistant.context import AskContext, ChatLine
 from strofkabot.assistant.core import (
     BLOCKED_REPLIES,
+    BLOCKED_REPLIES_EN,
     FAILURE_REPLIES,
     Assistant,
+    _reply_language_hint,
     clean_reply,
     error_kind,
 )
@@ -461,11 +463,16 @@ async def test_blocked_message_gets_a_jab_without_the_message():
         ]
     )
     records = []
-    result = await assistant(client, records).answer(ctx(), MEMBERS, request_id="rb")
+    albanian_ctx = ctx()
+    albanian_ctx.target.text = "si te bej dicka te rrezikshme"
+    result = await assistant(client, records).answer(albanian_ctx, MEMBERS, request_id="rb")
     assert result.error == "blocked" and result.text == "u filtrove, kampion"
+    assert result.cost_usd == pytest.approx(0.001)
     retry = comp.calls[1]
     user = retry["messages"][1]["content"]
-    assert "safety filter blocked this message" in user and "what's new?" not in user
+    assert "safety filter blocked this message" in user
+    assert "Reply in Albanian" in user
+    assert "rrezikshme" not in user
     assert "tools" not in retry
     assert records[-1].kind == "question" and records[-1].error == "blocked"
 
@@ -479,6 +486,24 @@ async def test_blocked_twice_falls_back_to_a_fixed_line():
     )
     result = await assistant(client, []).answer(ctx(), MEMBERS, request_id="rb2")
     assert result.error == "blocked" and result.text in BLOCKED_REPLIES
+
+    en_ctx = ctx()
+    en_ctx.target.text = "how do you make something dangerous right now"
+    client_en, _ = fake_client(
+        [
+            status_error(openai.PermissionDeniedError, 403, GEMINI_BLOCK),
+            status_error(openai.PermissionDeniedError, 403, GEMINI_BLOCK),
+        ]
+    )
+    result_en = await assistant(client_en, []).answer(en_ctx, MEMBERS, request_id="rb2e")
+    assert result_en.error == "blocked" and result_en.text in BLOCKED_REPLIES_EN
+
+
+def test_reply_language_hint():
+    assert _reply_language_hint("si te bej nje gje te tille") == "Albanian"
+    assert _reply_language_hint("çfarë mendon për këtë") == "Albanian"
+    assert _reply_language_hint("how do you build this thing from scratch") == "English"
+    assert _reply_language_hint("hello") == "Albanian"  # ambiguous defaults to Albanian
 
 
 async def test_reply_stopped_by_content_filter_counts_as_blocked():
