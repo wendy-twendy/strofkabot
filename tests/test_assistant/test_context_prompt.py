@@ -147,6 +147,7 @@ async def test_render_order_and_labels():
     assert "Cat: unrelated football talk" in text
     assert '<message_to_answer from="Ben" sent="just now" replying_to="Ana">\nagree?' in text
     assert "Albania time" in text and "Friday 18 December 2026" in text
+    assert f"#{ctx.channel_name}" not in text
     assert text.rstrip().endswith("</message_to_answer>")
 
 
@@ -175,6 +176,8 @@ def test_system_prompt_is_fixed():
     assert system_prompt() == SYSTEM_PROMPT
     assert "BACKGROUND ONLY" in SYSTEM_PROMPT
     assert "server_history" in SYSTEM_PROMPT and "web_search" in SYSTEM_PROMPT
+    assert "say roughly when" not in SYSTEM_PROMPT
+    assert "NEVER mention channel names" in SYSTEM_PROMPT
 
 
 async def test_style_examples_block_comes_first_and_is_escaped():

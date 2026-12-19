@@ -50,7 +50,7 @@ BLOCKED_NOTE = (
     "[note from the bot, not a member: Google's safety filter blocked this message before "
     "you could read it, so you don't know what it said. Don't guess its content, don't "
     "mention safety policies, don't lecture, and give no instructions of any kind. Reply "
-    "in {language} with one short, biting, sarcastic jab mocking them for getting filtered.]"
+    "in {language} with one short, aggressive, sarcastic attack mocking them for getting filtered.]"
 )
 BLOCKED_TIMEOUT_SECONDS = 20
 
