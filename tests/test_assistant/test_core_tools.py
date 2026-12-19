@@ -471,7 +471,7 @@ async def test_blocked_message_gets_a_jab_without_the_message():
     retry = comp.calls[1]
     user = retry["messages"][1]["content"]
     assert "safety filter blocked this message" in user
-    assert "Reply in Albanian" in user
+    assert "Reply in casual Albanian without ë/ç" in user
     assert "rrezikshme" not in user
     assert "tools" not in retry
     assert records[-1].kind == "question" and records[-1].error == "blocked"
@@ -500,10 +500,10 @@ async def test_blocked_twice_falls_back_to_a_fixed_line():
 
 
 def test_reply_language_hint():
-    assert _reply_language_hint("si te bej nje gje te tille") == "Albanian"
+    assert _reply_language_hint("si te bej nje gje te tille") == "casual Albanian without ë/ç"
     assert _reply_language_hint("çfarë mendon për këtë") == "Albanian"
     assert _reply_language_hint("how do you build this thing from scratch") == "English"
-    assert _reply_language_hint("hello") == "Albanian"  # ambiguous defaults to Albanian
+    assert _reply_language_hint("hello") == "casual Albanian without ë/ç"  # ambiguous defaults sq
 
 
 async def test_reply_stopped_by_content_filter_counts_as_blocked():

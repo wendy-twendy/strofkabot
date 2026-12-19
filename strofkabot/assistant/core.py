@@ -50,7 +50,7 @@ BLOCKED_NOTE = (
     "[note from the bot, not a member: Google's safety filter blocked this message before "
     "you could read it, so you don't know what it said. Don't guess its content, don't "
     "mention safety policies, don't lecture, and give no instructions of any kind. Reply "
-    "in {language} with one short, dry, cunning jab at them for getting filtered.]"
+    "in {language} with one short, biting, sarcastic jab mocking them for getting filtered.]"
 )
 BLOCKED_TIMEOUT_SECONDS = 20
 
@@ -135,7 +135,7 @@ _ASCII_WORD_RE = re.compile(r"[a-z]+")
 
 
 def _reply_language_hint(text: str) -> str:
-    """Infer 'Albanian' or 'English' without leaking any message content."""
+    """Infer Albanian/English style without leaking any message content."""
     lower = (text or "").lower()
     if "ë" in lower or "ç" in lower:
         return "Albanian"
@@ -144,7 +144,7 @@ def _reply_language_hint(text: str) -> str:
     en = len(words & _ENGLISH_CUES)
     if en >= 2 and sq == 0:
         return "English"
-    return "Albanian"
+    return "casual Albanian without ë/ç"
 
 
 _TRANSCRIPT_PREFIX_RE = re.compile(r"^\s*(?:\[[^\]]{1,40}\]\s*)?Llumi\s*:\s*", re.IGNORECASE)
