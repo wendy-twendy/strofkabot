@@ -58,10 +58,9 @@ REPLY_CHAIN_DEPTH = 3  # how far up a reply chain to follow (any age)
 MAX_IMAGES_PER_QUESTION = 4
 QUESTION_MAX_CHARS = 20000
 
-# Top past Llumi replies people loved, a different few per request as tone examples.
-# Private file on the server only (server chat content); without it there are none.
+# Optional private tone examples file on the server; 0 disables tone examples.
 VOICE_EXAMPLES_FILE = Path(__file__).parent.parent / "data" / "voice_examples.jsonl"
-VOICE_EXAMPLES_PER_REQUEST = 4
+VOICE_EXAMPLES_PER_REQUEST = 0
 
 # Warnings (out of credits etc.) go to this channel, at most once a day.
 ALERT_CHANNEL_NAME = "strofka-bot"

@@ -63,7 +63,7 @@ def build_ai(db_path: Path, store_dir: Path, logger: logging.Logger) -> AIParts:
     else:
         logger.warning("No history index at %s: server_history tool is off", store_dir)
 
-    style_examples = load_examples(VOICE_EXAMPLES_FILE)
+    style_examples = load_examples(VOICE_EXAMPLES_FILE) if VOICE_EXAMPLES_PER_REQUEST > 0 else []
     assistant = Assistant(
         client=client,
         model=ASSISTANT_MODEL,
