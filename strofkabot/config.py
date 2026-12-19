@@ -38,7 +38,7 @@ OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 # LLUMI_MODEL in .env overrides it, so switching needs only a restart.
 ASSISTANT_MODEL = os.getenv("LLUMI_MODEL") or "google/gemini-helium"
 # Both candidates always think; "low" is their minimum and keeps banter fast.
-ASSISTANT_REASONING_EFFORT = "low"
+ASSISTANT_REASONING_EFFORT = "medium"  # low gave flat, generic jokes
 ASSISTANT_MAX_TOKENS = 4000  # includes thinking tokens on most providers
 ASSISTANT_MAX_TOOL_ROUNDS = 4
 ASSISTANT_TIMEOUT_SECONDS = 60
@@ -57,6 +57,11 @@ CONTEXT_GAP_MINUTES = 30  # stop at a pause longer than this
 REPLY_CHAIN_DEPTH = 3  # how far up a reply chain to follow (any age)
 MAX_IMAGES_PER_QUESTION = 4
 QUESTION_MAX_CHARS = 20000
+
+# Real server lines people laughed at, a different few per request as tone examples.
+# Private file on the server only (members' messages); without it there are none.
+VOICE_EXAMPLES_FILE = Path(__file__).parent.parent / "data" / "voice_examples.jsonl"
+VOICE_EXAMPLES_PER_REQUEST = 6
 
 # Warnings (out of credits etc.) go to this channel, at most once a day.
 ALERT_CHANNEL_NAME = "strofka-bot"

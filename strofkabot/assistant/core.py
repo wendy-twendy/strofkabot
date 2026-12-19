@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
+import random
 import re
 import time
 from collections.abc import Callable
@@ -15,6 +17,7 @@ from openai import AsyncOpenAI
 from strofkabot.assistant.context import AskContext
 from strofkabot.assistant.members import MemberDirectory
 from strofkabot.assistant.prompt import render_user_content, system_prompt
+from strofkabot.assistant.style import StyleExample, pick
 from strofkabot.assistant.tools import ToolRunner, tool_specs
 from strofkabot.assistant.usage import CallRecord, usage_fields
 from strofkabot.rag.search import HistorySearch
@@ -28,10 +31,25 @@ FAILURE_REPLIES = {
     "timeout": "M'u ngrit truri duke e menduar këtë. Provo prapë pak më vonë.",
     "empty": "Më ngeli fjala në fyt. Pyet ndryshe.",
     "provider": "Diçka u prish nga ana ime. Provo prapë pak më vonë.",
+    "blocked": "google ma bllokoi kete para se ta lexoja. per here te pare jam dakord me ta.",
 }
+# When Google's safety filter blocks a message, Llumi first gets one more try with the
+# message hidden, to roast the asker in its own words; if that fails, one of these.
+BLOCKED_REPLIES = [
+    FAILURE_REPLIES["blocked"],
+    "pyetja jote u ndal ne dogane. s'e di cfare kishte brenda, po me siguri asgje te zgjuar.",
+    "kjo s'kaloi filtrin. provo dicka qe s'te fut ne ndonje liste.",
+]
+BLOCKED_NOTE = (
+    "[note from the bot, not a member: Google's safety filter blocked this message before "
+    "you could read it, so you don't know what it said. Don't guess its content and give "
+    "no instructions of any kind; answer with one short, cunning jab at them for getting "
+    "filtered.]"
+)
+BLOCKED_TIMEOUT_SECONDS = 20
 
 _TRANSCRIPT_PREFIX_RE = re.compile(r"^\s*(?:\[[^\]]{1,40}\]\s*)?Llumi\s*:\s*", re.IGNORECASE)
-_BLOCK_TAG_RE = re.compile(r"</?(?:message_to_answer|reply_chain|recent_chat)[^>]*>")
+_BLOCK_TAG_RE = re.compile(r"</?(?:message_to_answer|reply_chain|recent_chat|style_examples)[^>]*>")
 # Numbered citation links some models add after web search: "[[1]](https://...)".
 # Sent before the last round: tool_choice "none" alone is not always obeyed, and a
 # model that keeps calling tools would leave the member with no reply.
@@ -53,6 +71,12 @@ class Answer:
     seconds: float = 0.0
 
 
+class ContentBlocked(RuntimeError):
+    """The provider's safety filter stopped the reply (finish_reason content_filter)."""
+
+    status_code = 403
+
+
 def error_kind(exc: BaseException) -> str:
     if isinstance(exc, (TimeoutError, openai.APITimeoutError)):
         return "timeout"
@@ -61,6 +85,8 @@ def error_kind(exc: BaseException) -> str:
         return "no_credits"
     if status == 429:
         return "rate_limited"
+    if status in (400, 403) and "blocked" in str(exc).lower():
+        return "blocked"  # e.g. 403 "Gemini blocked the request: OTHER"
     return "provider"
 
 
@@ -127,6 +153,8 @@ class Assistant:
         history_k: int = 8,
         history_mode: str = "text",
         snippet_chars: int = 1800,
+        style_examples: list[StyleExample] | None = None,
+        style_examples_per_request: int = 6,
     ):
         self.client = client
         self.model = model
@@ -143,6 +171,8 @@ class Assistant:
         self.history_k = history_k
         self.history_mode = history_mode
         self.snippet_chars = snippet_chars
+        self.style_examples = style_examples or []
+        self.style_examples_per_request = style_examples_per_request
 
     def _record(self, record: CallRecord) -> None:
         if self.on_usage is not None:
@@ -188,6 +218,8 @@ class Assistant:
             result.ok = False
             result.error = kind
             result.text = FAILURE_REPLIES[kind]
+            if kind == "blocked":
+                result.text = await self._blocked_reply(ctx, request_id, channel_id)
         result.tools = runner.used
         result.seconds = round(time.monotonic() - started, 3)
         self._record(
@@ -214,6 +246,32 @@ class Assistant:
             result.seconds,
         )
         return result
+
+    async def _blocked_reply(self, ctx: AskContext, request_id: str, channel_id) -> str:
+        """A jab in Llumi's voice for a message Google's filter blocked (no tools, no chat)."""
+        hidden = dataclasses.replace(
+            ctx,
+            target=dataclasses.replace(ctx.target, text=BLOCKED_NOTE, markers=[]),
+            reply_chain=[],
+            recent=[],
+            images=[],
+            image_note=None,
+        )
+        messages = [
+            {"role": "system", "content": system_prompt()},
+            {"role": "user", "content": render_user_content(hidden)},
+        ]
+        try:
+            async with asyncio.timeout(BLOCKED_TIMEOUT_SECONDS):
+                response, _ = await self._call(
+                    messages, [], True, request_id, channel_id, ctx.trigger
+                )
+            text = clean_reply(response.choices[0].message.content or "")
+            if text:
+                return text
+        except Exception as exc:
+            logger.warning("blocked reply failed (request %s): %s", request_id, type(exc).__name__)
+        return random.choice(BLOCKED_REPLIES)
 
     async def _call(
         self,
@@ -270,7 +328,12 @@ class Assistant:
     ) -> Answer:
         messages: list[dict] = [
             {"role": "system", "content": system_prompt(runner.members.roster())},
-            {"role": "user", "content": render_user_content(ctx)},
+            {
+                "role": "user",
+                "content": render_user_content(
+                    ctx, pick(self.style_examples, self.style_examples_per_request, request_id)
+                ),
+            },
         ]
         answer = Answer(text="", ok=False)
         rounds = 0
@@ -315,6 +378,8 @@ class Assistant:
                     messages.append({"role": "tool", "tool_call_id": call.id, "content": output})
                 continue
             text = clean_reply(message.content or "")
+            if not text and choice.finish_reason == "content_filter":
+                raise ContentBlocked("reply blocked by the provider's filter")
             if not text:
                 logger.warning(
                     "empty reply (request %s, finish=%s, rounds=%d)",

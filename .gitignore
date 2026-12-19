@@ -176,6 +176,8 @@ data/*.sqlite3-shm
 data/bakeoff/
 data/search_eval/
 data/*.json
+# Llumi's tone examples: real members' messages, kept only on the server
+data/voice_examples.jsonl
 data/attachments/
 data/memories/
 data/vector_store/

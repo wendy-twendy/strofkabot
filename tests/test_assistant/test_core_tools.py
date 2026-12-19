@@ -11,8 +11,15 @@ import openai
 import pytest
 
 from strofkabot.assistant.context import AskContext, ChatLine
-from strofkabot.assistant.core import FAILURE_REPLIES, Assistant, clean_reply
+from strofkabot.assistant.core import (
+    BLOCKED_REPLIES,
+    FAILURE_REPLIES,
+    Assistant,
+    clean_reply,
+    error_kind,
+)
 from strofkabot.assistant.members import Member, MemberDirectory
+from strofkabot.assistant.style import StyleExample
 from strofkabot.assistant.tools import ToolRunner, conversation_lines, focus_lines, format_hits
 from strofkabot.rag.search import HistoryHit, fold
 from tests.test_assistant.fakes import NOW, completion, fake_client, tool_call
@@ -436,3 +443,61 @@ async def test_system_prompt_lists_members():
     await assistant(client, []).answer(ctx(), members, request_id="rr")
     system = comp.calls[0]["messages"][0]["content"]
     assert "MEMBERS" in system and "Ana (anushka, Ana Display)" in system
+
+
+GEMINI_BLOCK = "Error code: 403 - Gemini blocked the request: OTHER"
+
+
+def test_error_kind_tells_blocked_from_other_403s():
+    assert error_kind(status_error(openai.PermissionDeniedError, 403, GEMINI_BLOCK)) == "blocked"
+    assert error_kind(status_error(openai.PermissionDeniedError, 403, "key disabled")) == "provider"
+
+
+async def test_blocked_message_gets_a_jab_without_the_message():
+    client, comp = fake_client(
+        [
+            status_error(openai.PermissionDeniedError, 403, GEMINI_BLOCK),
+            completion("u filtrove, kampion"),
+        ]
+    )
+    records = []
+    result = await assistant(client, records).answer(ctx(), MEMBERS, request_id="rb")
+    assert result.error == "blocked" and result.text == "u filtrove, kampion"
+    retry = comp.calls[1]
+    user = retry["messages"][1]["content"]
+    assert "safety filter blocked this message" in user and "what's new?" not in user
+    assert "tools" not in retry
+    assert records[-1].kind == "question" and records[-1].error == "blocked"
+
+
+async def test_blocked_twice_falls_back_to_a_fixed_line():
+    client, _ = fake_client(
+        [
+            status_error(openai.PermissionDeniedError, 403, GEMINI_BLOCK),
+            status_error(openai.PermissionDeniedError, 403, GEMINI_BLOCK),
+        ]
+    )
+    result = await assistant(client, []).answer(ctx(), MEMBERS, request_id="rb2")
+    assert result.error == "blocked" and result.text in BLOCKED_REPLIES
+
+
+async def test_reply_stopped_by_content_filter_counts_as_blocked():
+    client, _ = fake_client([completion(None, finish="content_filter"), completion("nice try")])
+    result = await assistant(client, []).answer(ctx(), MEMBERS, request_id="rb3")
+    assert result.error == "blocked" and result.text == "nice try"
+
+
+async def test_a_few_style_examples_go_in_each_request():
+    pool = [StyleExample(f"ctx {i}", f"poolline{i}") for i in range(20)]
+    client, comp = fake_client([completion("ok"), completion("ok")])
+    bot = assistant(client, [], style_examples=pool, style_examples_per_request=4)
+    await bot.answer(ctx(), MEMBERS, request_id="a")
+    await bot.answer(ctx(), MEMBERS, request_id="b")
+    shown = [
+        [j for j in range(20) if f"poolline{j}\n" in c["messages"][1]["content"] + "\n"]
+        for c in comp.calls
+    ]
+    assert all(len(s) == 4 for s in shown) and shown[0] != shown[1]
+    assert (
+        "poolline" not in comp.calls[0]["messages"][0]["content"]
+    )  # not in the cached system prompt
