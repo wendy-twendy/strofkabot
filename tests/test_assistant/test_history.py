@@ -227,3 +227,32 @@ async def test_top_sort_allows_filter_without_keywords(tmp_path: Path):
         sort="top",
     )
     assert hits[0].chunk_id == "10:2"
+
+
+async def test_year_highlights_diversify_across_channels(tmp_path: Path):
+    """A high-reaction welcome channel must not monopolize broad yearly highlights."""
+    db_path = tmp_path / "db.sqlite3"
+    idx_path = tmp_path / "history_search.sqlite3"
+    conn = _make_source_db(db_path)
+    # Four high-reaction posts in channel 10 (e.g. intros) + two real moments in channel 20
+    for mid, ch, text, reacts in [
+        (1, 10, "Intro one", 250),
+        (2, 10, "Intro two", 240),
+        (3, 10, "Intro three", 230),
+        (4, 10, "Intro four", 220),
+        (5, 20, "Big server drama", 80),
+        (6, 30, "Legendary joke", 60),
+    ]:
+        ts = f"2020-05-0{mid} 12:00:00+00:00"
+        conn.execute(
+            "INSERT INTO messages (id, content, timestamp, reaction_count, author_id) VALUES (?, ?, ?, ?, ?)",
+            (mid, text, ts, reacts, ANA_ID),
+        )
+        _add_hist(conn, mid, ch, f"ch{ch}", ANA_ID, "Ana", text, ts, reacts=reacts)
+    conn.commit()
+    conn.close()
+
+    hs = HistorySearch(idx_path, db_path)
+    hits = await hs.highlights(year=2020, limit=4)
+    # At most 2 from channel 10, so channels 20 and 30 both surface in top 4
+    assert [h.message_id for h in hits] == [1, 2, 5, 6]

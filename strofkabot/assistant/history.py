@@ -31,7 +31,6 @@ logger = logging.getLogger(__name__)
 
 RRF_K = 60
 CANDIDATES_PER_LIST = 40
-SORTED_CANDIDATES = 5000
 CONTINUATION_GAP = datetime.timedelta(minutes=15)
 NEIGHBOUR_WINDOW = datetime.timedelta(days=3)
 GROUP_GAP_SECONDS = 10 * 60
@@ -257,6 +256,8 @@ def _init_index_schema(conn: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_chunks_channel_time
             ON chunks(channel_id, start_time);
+        CREATE INDEX IF NOT EXISTS idx_chunks_channel_end
+            ON chunks(channel_id, end_time);
         CREATE INDEX IF NOT EXISTS idx_chunks_start_time
             ON chunks(start_time);
         CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
@@ -568,22 +569,51 @@ class HistorySearch:
             extra = f" AND {where_sql}" if where_sql else ""
 
             if not queries:
-                if sort == "top" and where_sql:
+                if sort in ("top", "oldest", "newest") and where_sql:
+                    order_by = {
+                        "top": "c.reaction_count DESC, c.message_count DESC",
+                        "oldest": "c.start_time ASC",
+                        "newest": "c.start_time DESC",
+                    }[sort]
+                    diversify = (
+                        sort == "top"
+                        and filters is not None
+                        and not filters.channel
+                        and not filters.channel_names
+                    )
+                    fetch_limit = k * 6 if diversify else k
                     rows = conn.execute(
                         f"""
                         SELECT c.id, c.document, c.channel_id, c.channel_name,
                                c.start_time, c.end_time, c.participant_ids
                         FROM chunks c
                         WHERE {where_sql}
-                        ORDER BY c.reaction_count DESC, c.message_count DESC
+                        ORDER BY {order_by}
                         LIMIT ?
                         """,
-                        [*where_params, k],
+                        [*where_params, fetch_limit],
                     ).fetchall()
+                    if diversify:
+                        picked: list[tuple] = []
+                        overflow: list[tuple] = []
+                        per_ch: dict[int, int] = {}
+                        for r in rows:
+                            ch_id = int(r[2])
+                            if per_ch.get(ch_id, 0) < 2:
+                                picked.append(r)
+                                per_ch[ch_id] = per_ch.get(ch_id, 0) + 1
+                                if len(picked) >= k:
+                                    break
+                            elif len(overflow) < k:
+                                overflow.append(r)
+                        if len(picked) < k:
+                            picked.extend(overflow[: k - len(picked)])
+                        rows = picked
                     hits = [_row_to_hit(r, 0.0) for r in rows]
                 else:
                     return []
             elif sort in ("oldest", "newest"):
+                direction = "DESC" if sort == "newest" else "ASC"
                 starts: dict[str, tuple[str, int]] = {}
                 for q in queries:
                     expr = _fts_query(q, operator="AND")
@@ -595,9 +625,10 @@ class HistorySearch:
                         FROM chunks_fts
                         JOIN chunks c ON c.rowid = chunks_fts.rowid
                         WHERE chunks_fts MATCH ?{extra}
+                        ORDER BY c.start_time {direction}
                         LIMIT ?
                         """,
-                        [expr, *where_params, SORTED_CANDIDATES],
+                        [expr, *where_params, k],
                     ):
                         starts[cid] = (start_t, rowid)
                 ordered = sorted(
@@ -886,6 +917,35 @@ class HistorySearch:
                 ORDER BY reaction_count DESC
             """
             if not query_words:
+                if not person_ids:
+                    # Diversify across channels (max 2 per channel) so welcome/intro
+                    # channels don't monopolize broad or yearly server highlights.
+                    diverse_where = where.replace("timestamp", "m.timestamp")
+                    sql_diverse = f"""
+                        SELECT m.id, m.author_id, m.content, m.timestamp, m.reaction_count,
+                               m.reply_to_author, m.reply_to_content, mh.channel_id
+                        FROM messages m
+                        LEFT JOIN message_history mh ON mh.id = m.id
+                        {diverse_where}
+                        ORDER BY m.reaction_count DESC
+                    """
+                    picked: list[Highlight] = []
+                    overflow: list[Highlight] = []
+                    per_channel: dict[int, int] = {}
+                    for row in conn.execute(sql_diverse, params):
+                        ch_id = row[7]
+                        hl = _to_highlight(row[:7])
+                        if ch_id is None or per_channel.get(ch_id, 0) < 2:
+                            picked.append(hl)
+                            if ch_id is not None:
+                                per_channel[ch_id] = per_channel.get(ch_id, 0) + 1
+                            if len(picked) >= limit:
+                                break
+                        elif len(overflow) < limit:
+                            overflow.append(hl)
+                    if len(picked) < limit:
+                        picked.extend(overflow[: limit - len(picked)])
+                    return picked
                 rows = conn.execute(sql + " LIMIT ?", [*params, limit]).fetchall()
                 return [_to_highlight(r) for r in rows]
 
