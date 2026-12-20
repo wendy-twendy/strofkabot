@@ -18,6 +18,7 @@ from strofkabot.assistant.history import (
     HistorySearch,
     SearchFilters,
     fold,
+    stem_prefix,
 )
 from strofkabot.assistant.members import MemberDirectory
 from strofkabot.assistant.usage import CallRecord, usage_fields
@@ -38,14 +39,14 @@ SERVER_HISTORY_SPEC = {
     "function": {
         "name": "server_history",
         "description": (
-            "Search the Strofka server's message history, from 2018 until a day or two ago. "
-            "It matches words, names and nicknames (accents and case don't matter), not "
-            "meaning. Many conversations are in English, many in Albanian without ë/ç, so "
-            "search with the distinctive words people would have typed back then, in both "
-            "languages, not the wording of the question. If a search misses, try other "
-            "words, spellings or slang. Each result has a ref (c1, c2...) for "
-            "read_conversation. Use for: who said what, when something happened, what a "
-            "member thinks about something, old jokes and events on the server."
+            "Search the Strofka server's message history, from 2018 up to about 30 minutes ago. "
+            "It matches words, names, nicknames, and common Albanian/English word endings "
+            "(accents and case don't matter), not meaning. Many conversations are in English, "
+            "many in Albanian without ë/ç, so search with the distinctive words people would have "
+            "typed back then, in both languages, not the wording of the question. If a search "
+            "misses, try other words, spellings or slang. Each result has a ref (c1, c2...) for "
+            "read_conversation. Use for: who said what, when something happened, what a member "
+            "thinks about something, old jokes and events on the server."
         ),
         "parameters": {
             "type": "object",
@@ -53,14 +54,15 @@ SERVER_HISTORY_SPEC = {
                 "queries": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "minItems": 1,
+                    "minItems": 0,
                     "maxItems": 3,
                     "description": (
                         "1-3 short searches (1-3 words each) that use DIFFERENT words: e.g. "
                         "one English, one Albanian, one with only the rarest word (a name, "
                         "number, brand or odd word). Not the same word in other spellings, "
-                        "and no common words (te, me, dhe, do, kur, the, to, want, go): they "
-                        "match thousands of messages."
+                        "and no common words (te, me, dhe, do, kur, the, to, want, go). May be "
+                        "empty ([]) only when sort is oldest, newest, or top with at least one "
+                        "filter (people, after/before, or channel)."
                     ),
                 },
                 "people": {
@@ -84,7 +86,6 @@ SERVER_HISTORY_SPEC = {
                     ),
                 },
             },
-            "required": ["queries"],
         },
     },
 }
@@ -243,10 +244,18 @@ def focus_lines(lines: list[str], terms: list[str], max_chars: int) -> tuple[lis
     if sum(len(line) + 1 for line in lines) <= max_chars:
         return lines, False
     words = {w for t in terms for w in _WORD_RE.findall(fold(t)) if len(w) > 2}
-    weights = [
-        0 if line.startswith(_DIVIDER) else sum(w in words for w in _WORD_RE.findall(fold(line)))
-        for line in lines
-    ]
+    stems = {stem_prefix(w) for w in words if len(w) >= 4 and not w.isdigit()}
+
+    def _line_hits(line: str) -> int:
+        if line.startswith(_DIVIDER):
+            return 0
+        count = 0
+        for tok in _WORD_RE.findall(fold(line)):
+            if tok in words or (stems and any(tok.startswith(s) for s in stems)):
+                count += 1
+        return count
+
+    weights = [_line_hits(line) for line in lines]
     best = (0, 0, -1)
     start = used = score = 0
     for end, line in enumerate(lines):
@@ -476,8 +485,6 @@ class ToolRunner:
         if text_people:
             queries = (queries or [""])[:2] + [" ".join(text_people)]
             queries = [q for q in queries if q.strip()]
-        if not queries and sort != "top":
-            return "Tool error: give at least one query."
         channel_names: list[str] = []
         if channel:
             channel_names = await asyncio.to_thread(self.history.match_channels, channel)
@@ -489,6 +496,11 @@ class ToolRunner:
             before=_parse_date(before),
             channel_names=channel_names,
         )
+        has_filter = bool(
+            filters.people or filters.after or filters.before or filters.channel_names
+        )
+        if not queries and (sort not in ("top", "oldest", "newest") or not has_filter):
+            return "Tool error: give at least one query (or a filter with sort oldest/newest/top)."
 
         async def run(qs: list[str], f: SearchFilters | None) -> list[HistoryHit]:
             return await self.history.search(
@@ -501,9 +513,12 @@ class ToolRunner:
         hits = await run(queries, filters)
         if not hits and (filters.after or filters.before or filters.channel_names):
             # Loosen dates and channel first; who it was about matters more.
-            hits = await run(queries, SearchFilters(people=ids))
-            if hits:
-                notes.append("Nothing matched the dates/channel given; these results ignore them.")
+            if queries or ids:
+                hits = await run(queries, SearchFilters(people=ids))
+                if hits:
+                    notes.append(
+                        "Nothing matched the dates/channel given; these results ignore them."
+                    )
         if not hits and ids:
             names = " ".join(self.members.name_of(i) for i in ids)
             hits = await run([*queries[:2], names], None)

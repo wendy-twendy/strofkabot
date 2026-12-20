@@ -69,4 +69,6 @@ HISTORY_SEARCH_K = 8  # conversations returned to the model per search
 # Long conversations are trimmed to their best part: the top 3 results get this many
 # characters, the rest half; read_conversation shows the whole piece.
 HISTORY_SNIPPET_CHARS = 1200
-HISTORY_INDEX_SETTLE_MINUTES = 60  # conversations younger than this wait for the next run
+HISTORY_INDEX_SETTLE_MINUTES = 15  # conversations younger than this wait for the next sync
+HISTORY_SYNC_INTERVAL_MINUTES = 30  # flush live messages into history index every 30 min
+HISTORY_REFRESH_HOURS = 48  # daily re-index window so settled reactions update highlights/chunks

@@ -334,6 +334,78 @@ class TestProcessChannel:
 
         manager.image_processor.process_attachment.assert_called_once()
 
+    async def test_records_recent_unsettled_messages_without_advancing_stats(self, manager):
+        """Messages between scan_until and recent_until go to message_history only."""
+        now = datetime.datetime.now(datetime.UTC)
+        scan_until = now - datetime.timedelta(days=1)
+
+        mock_author = MagicMock()
+        mock_author.id = 67890
+        mock_author.display_name = "TestUser"
+
+        settled_msg = MagicMock()
+        settled_msg.id = 100
+        settled_msg.author = mock_author
+        settled_msg.content = "Settled message older than 24h"
+        settled_msg.created_at = scan_until - datetime.timedelta(hours=1)
+        settled_msg.reactions = []
+        settled_msg.reference = None
+        settled_msg.attachments = []
+
+        recent_msg = MagicMock()
+        recent_msg.id = 101
+        recent_msg.author = mock_author
+        recent_msg.content = "Recent message from 2 hours ago"
+        recent_msg.created_at = now - datetime.timedelta(hours=2)
+        recent_msg.reactions = []
+        recent_msg.reference = None
+        recent_msg.attachments = []
+
+        mock_channel = MagicMock()
+        mock_channel.id = 123
+        mock_channel.name = "test-channel"
+        mock_channel.history = MagicMock(return_value=AsyncIterator([settled_msg, recent_msg]))
+
+        await manager._process_channel(mock_channel, scan_until, recent_until=now)
+
+        # Both settled and recent messages were written to message_history
+        all_written = [
+            m.id for call in manager.db.add_history_messages.call_args_list for m in call.args[0]
+        ]
+        assert all_written == [100, 101]
+        # Stats only received the settled message; watermark stopped at scan_until
+        stat_calls = [
+            s for call in manager.db.batch_update_stats.call_args_list for s in call.args[0]
+        ]
+        assert len(stat_calls) == 1
+        assert manager.db.update_last_scanned_timestamp.call_args_list[-1].args == (123, scan_until)
+
+    async def test_live_message_buffer_and_sync(self, manager):
+        """buffer_live_message skips bot messages and sync_recent_history flushes & indexes."""
+        now = datetime.datetime.now(datetime.UTC)
+        bot_msg = MagicMock()
+        bot_msg.author = MagicMock(id=manager.bot.user.id, display_name="Llumi")
+        manager.buffer_live_message(bot_msg)
+        assert manager._live_history_buffer == []
+
+        user_msg = MagicMock()
+        user_msg.id = 555
+        user_msg.author = MagicMock(id=67890, display_name="TestUser")
+        user_msg.content = "live chat line"
+        user_msg.created_at = now
+        user_msg.channel = MagicMock(id=123, name="general")
+        user_msg.reference = None
+        manager.buffer_live_message(user_msg)
+        assert len(manager._live_history_buffer) == 1
+
+        with patch.object(manager, "update_history_index", AsyncMock(return_value=1)) as mock_idx:
+            added = await manager.sync_recent_history()
+
+        assert added == 1
+        assert manager._live_history_buffer == []
+        manager.db.add_history_messages.assert_awaited_once()
+        mock_idx.assert_awaited_once()
+
 
 class TestCollectReactions:
     """Tests for _collect_reactions method."""

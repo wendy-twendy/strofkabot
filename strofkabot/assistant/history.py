@@ -26,6 +26,9 @@ import time
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlparse
+
+from strofkabot.url_extractor import URL_PATTERN
 
 logger = logging.getLogger(__name__)
 
@@ -38,13 +41,195 @@ REPLY_LINK_GAP_SECONDS = 30 * 60
 MERGE_GAP_SECONDS = 60 * 60
 MAX_CHUNK_CHARS = 4000
 MERGE_TARGET_CHARS = 2500
-SCHEMA_VERSION = "1"
+HIGHLIGHT_MIN_REACTIONS = 4
+SCHEMA_VERSION = "2"
 
 SORT_ORDERS = ("relevance", "oldest", "newest", "top")
 
 MENTION_RE = re.compile(r"<@!?(\d{15,21})>")
 CUSTOM_EMOJI_RE = re.compile(r"<a?:(\w+):\d{15,21}>")
 _WORD_RE = re.compile(r"\w+", re.UNICODE)
+
+# Media/social/CDN URLs add massive noise ("gif", "view", "watch", "status", dates) to FTS5.
+_NOISY_URL_HOSTS = frozenset(
+    {
+        "tenor.com",
+        "giphy.com",
+        "klipy.com",
+        "imgur.com",
+        "youtube.com",
+        "youtu.be",
+        "twitter.com",
+        "x.com",
+        "vxtwitter.com",
+        "fxtwitter.com",
+        "instagram.com",
+        "tiktok.com",
+        "facebook.com",
+        "fb.watch",
+        "cdn.discordapp.com",
+        "media.discordapp.net",
+        "discord.com",
+        "discord.gg",
+        "discordapp.com",
+        "i.redd.it",
+        "v.redd.it",
+        "pbs.twimg.com",
+        "open.spotify.com",
+        "spotify.com",
+        "twitch.tv",
+        "clips.twitch.tv",
+        "bit.ly",
+        "t.co",
+    }
+)
+_URL_BOILERPLATE = frozenset(
+    {
+        "www",
+        "m",
+        "mobile",
+        "com",
+        "org",
+        "net",
+        "gov",
+        "edu",
+        "co",
+        "uk",
+        "al",
+        "de",
+        "io",
+        "tv",
+        "me",
+        "gg",
+        "html",
+        "htm",
+        "php",
+        "pdf",
+        "jpg",
+        "jpeg",
+        "png",
+        "webp",
+        "mp4",
+        "gif",
+        "wp",
+        "content",
+        "uploads",
+        "index",
+        "article",
+        "articles",
+        "post",
+        "posts",
+        "page",
+        "pages",
+        "p",
+        "s",
+        "r",
+        "en",
+        "sq",
+    }
+)
+
+# Ultra-high-frequency Albanian/English glue words stripped from multi-word queries
+# (kept when a query consists solely of these words).
+_TINY_STOPS = frozenset(
+    {
+        "e",
+        "i",
+        "a",
+        "u",
+        "s",
+        "t",
+        "n",
+        "m",
+        "te",
+        "me",
+        "ne",
+        "qe",
+        "se",
+        "per",
+        "nga",
+        "nje",
+        "nuk",
+        "dhe",
+        "edhe",
+        "po",
+        "si",
+        "the",
+        "to",
+        "of",
+        "in",
+        "is",
+        "it",
+        "and",
+        "for",
+        "that",
+        "on",
+        "at",
+        "by",
+        "an",
+        "as",
+    }
+)
+
+# Conservative Albanian + English suffixes (longest first) for FTS5 prefix queries.
+_SQ_EN_SUFFIXES = (
+    "eve",
+    "ave",
+    "esh",
+    "ash",
+    "ite",
+    "ete",
+    "ate",
+    "ute",
+    "ive",
+    "ojne",
+    "onin",
+    "ohen",
+    "ohet",
+    "osh",
+    "oje",
+    "uar",
+    "ura",
+    "uri",
+    "ure",
+    "ues",
+    "jen",
+    "jes",
+    "jet",
+    "nin",
+    "nit",
+    "sin",
+    "sit",
+    "tin",
+    "tit",
+    "in",
+    "it",
+    "un",
+    "ut",
+    "en",
+    "es",
+    "et",
+    "at",
+    "ot",
+    "ne",
+    "te",
+    "se",
+    "je",
+    "ja",
+    "ing",
+    "ies",
+    "ed",
+    "es",
+    "s",
+    "t",
+    "n",
+    "u",
+    "i",
+    "a",
+    "e",
+)
+
+_SUPPORTS_CONTENTLESS_DELETE = sqlite3.sqlite_version_info >= (3, 43, 0)
 
 
 def fold(text: str) -> str:
@@ -88,17 +273,69 @@ class Highlight:
     reply_to_content: str | None = None
 
 
-def _fts_query(text: str, operator: str = "AND") -> str:
-    """Turn free text into a safe, accent-folded FTS5 MATCH expression."""
-    tokens = _WORD_RE.findall(fold(text))
+def stem_prefix(token: str) -> str:
+    """Strip common Albanian/English inflectional endings to a safe prefix stem."""
+    if len(token) < 4 or token.isdigit():
+        return token
+    for suf in _SQ_EN_SUFFIXES:
+        min_stem = 4 if len(suf) >= 2 or suf in ("s", "t", "n") else 5
+        if token.endswith(suf) and len(token) - len(suf) >= min_stem:
+            return token[: -len(suf)]
+    return token
+
+
+def _query_tokens(text: str) -> list[str]:
+    """Fold and tokenize a query, dropping tiny glue words when other words remain."""
+    raw = _WORD_RE.findall(fold(text))
+    if not raw:
+        return []
+    cleaned = [t for t in raw if t not in _TINY_STOPS]
+    return cleaned or raw
+
+
+def _fts_expr(tokens: list[str], operator: str = "AND", *, prefix: bool = False) -> str:
     if not tokens:
         return ""
-    quoted = [f'"{t}"' for t in tokens]
-    return (" " if operator == "AND" else " OR ").join(quoted)
+    if prefix:
+        parts = [
+            f'"{stem_prefix(t)}"*' if len(t) >= 4 and not t.isdigit() else f'"{t}"' for t in tokens
+        ]
+    else:
+        parts = [f'"{t}"' for t in tokens]
+    return (" " if operator == "AND" else " OR ").join(parts)
+
+
+def _fts_query(text: str, operator: str = "AND", *, prefix: bool = False) -> str:
+    """Turn free text into a safe, accent-folded FTS5 MATCH expression."""
+    return _fts_expr(_query_tokens(text), operator=operator, prefix=prefix)
+
+
+def _is_noisy_host(host: str) -> bool:
+    host = host.lower().strip(".")
+    return any(host == d or host.endswith("." + d) for d in _NOISY_URL_HOSTS)
+
+
+def _clean_urls(text: str) -> str:
+    """Drop noisy media/social/CDN URLs and extract only meaningful slug words from other URLs."""
+
+    def _replace(match: re.Match) -> str:
+        raw = match.group(0)
+        try:
+            parts = urlparse(raw)
+        except ValueError:
+            return " "
+        host = (parts.hostname or "").lower()
+        if not host or _is_noisy_host(host):
+            return " "
+        tokens = _WORD_RE.findall(fold(f"{host} {parts.path}"))
+        kept = [t for t in tokens if len(t) >= 3 and not t.isdigit() and t not in _URL_BOILERPLATE]
+        return " " + " ".join(kept[:8]) + " " if kept else " "
+
+    return URL_PATTERN.sub(_replace, text)
 
 
 def _clean_body_text(content: str, nicknames: dict[int, list[str]]) -> str:
-    """Clean message content for FTS5 indexing (no headers, no snowflakes, accent-folded)."""
+    """Clean message content for FTS5 indexing (no headers, no snowflakes, no noisy URLs)."""
     text = (content or "").strip()
     if not text:
         return ""
@@ -110,6 +347,7 @@ def _clean_body_text(content: str, nicknames: dict[int, list[str]]) -> str:
 
     text = MENTION_RE.sub(_replace_mention, text)
     text = CUSTOM_EMOJI_RE.sub(r"\1", text)
+    text = _clean_urls(text)
     return fold(text).strip()
 
 
@@ -234,8 +472,9 @@ def _group_channel_messages(rows: list[tuple]) -> list[list[tuple]]:
 
 
 def _init_index_schema(conn: sqlite3.Connection) -> None:
+    delete_opt = ", contentless_delete=1" if _SUPPORTS_CONTENTLESS_DELETE else ""
     conn.executescript(
-        """
+        f"""
         PRAGMA journal_mode=WAL;
         PRAGMA synchronous=NORMAL;
         CREATE TABLE IF NOT EXISTS meta (
@@ -262,11 +501,86 @@ def _init_index_schema(conn: sqlite3.Connection) -> None:
             ON chunks(start_time);
         CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
             body,
-            content='',
+            content=''{delete_opt},
+            tokenize='unicode61'
+        );
+        CREATE TABLE IF NOT EXISTS highlights (
+            id INTEGER PRIMARY KEY,
+            channel_id INTEGER NOT NULL,
+            channel_name TEXT NOT NULL,
+            author_id INTEGER NOT NULL,
+            content TEXT NOT NULL,
+            timestamp TEXT NOT NULL,
+            reaction_count INTEGER NOT NULL,
+            reply_to_author TEXT,
+            reply_to_content TEXT,
+            participant_ids TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_highlights_reacts
+            ON highlights(reaction_count DESC);
+        CREATE INDEX IF NOT EXISTS idx_highlights_author_reacts
+            ON highlights(author_id, reaction_count DESC);
+        CREATE INDEX IF NOT EXISTS idx_highlights_ts_reacts
+            ON highlights(timestamp, reaction_count DESC);
+        CREATE VIRTUAL TABLE IF NOT EXISTS highlights_fts USING fts5(
+            body,
+            content=''{delete_opt},
             tokenize='unicode61'
         );
         """
     )
+
+
+def _insert_highlights(
+    conn: sqlite3.Connection,
+    rows: list[tuple],
+    nicknames: dict[int, list[str]],
+    *,
+    min_reactions: int = HIGHLIGHT_MIN_REACTIONS,
+) -> int:
+    """Index all non-empty high-reaction messages (including one-liners, mentions, announcements)."""
+    added = 0
+    cur = conn.cursor()
+    for row in rows:
+        mid, cid, ch_name, author_id, _author_name, content, ts, _rid, r_auth, r_cont, rx = row
+        reacts = _reaction_total(rx)
+        if reacts < min_reactions:
+            continue
+        raw = (content or "").strip()
+        if not raw:
+            continue
+        fts_body = _clean_body_text(raw, nicknames)
+        if sum(ch.isalnum() for ch in fts_body) < 3:
+            continue
+        pids = {int(author_id)}
+        for m in MENTION_RE.finditer(raw):
+            pids.add(int(m.group(1)))
+        pid_str = "," + ",".join(str(p) for p in sorted(pids)) + ","
+        if _SUPPORTS_CONTENTLESS_DELETE:
+            cur.execute("DELETE FROM highlights_fts WHERE rowid = ?", (mid,))
+        cur.execute(
+            """
+            INSERT OR REPLACE INTO highlights
+                (id, channel_id, channel_name, author_id, content, timestamp,
+                 reaction_count, reply_to_author, reply_to_content, participant_ids)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                mid,
+                cid,
+                ch_name or "",
+                author_id,
+                raw,
+                ts,
+                reacts,
+                r_auth,
+                r_cont,
+                pid_str,
+            ),
+        )
+        cur.execute("INSERT INTO highlights_fts(rowid, body) VALUES (?, ?)", (mid, fts_body))
+        added += 1
+    return added
 
 
 def _insert_groups(
@@ -371,6 +685,7 @@ def build_index(
             groups = _group_channel_messages(rows)
             with dst:
                 total_chunks += _insert_groups(dst, groups, nicknames)
+                _insert_highlights(dst, rows, nicknames)
 
         with dst:
             dst.execute(
@@ -383,6 +698,7 @@ def build_index(
                     (latest_ts,),
                 )
             dst.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('optimize')")
+            dst.execute("INSERT INTO highlights_fts(highlights_fts) VALUES('optimize')")
         dst.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     finally:
         dst.close()
@@ -407,25 +723,71 @@ def update_index(
     index_path: Path,
     nicknames: dict[int, list[str]] | None = None,
     *,
-    settle_minutes: int = 60,
+    settle_minutes: int = 15,
+    refresh_hours: int = 0,
 ) -> tuple[int, str | None]:
-    """Incrementally add settled messages since `last_timestamp` (or build if missing)."""
+    """Incrementally add settled messages since `last_timestamp` (or rebuild on schema change).
+
+    When `refresh_hours > 0`, chunks and highlights in that trailing window are replaced
+    so newly settled reactions update `reaction_count` and `highlights`.
+    """
     index_path = Path(index_path)
     if not index_path.exists():
         return build_index(db_path, index_path, nicknames, settle_minutes=settle_minutes)
 
     nicknames = nicknames or {}
+    now = datetime.datetime.now(datetime.UTC)
     cutoff = (
-        datetime.datetime.now(datetime.UTC) - datetime.timedelta(minutes=settle_minutes)
-    ).isoformat()
+        (now - datetime.timedelta(minutes=settle_minutes)).isoformat()
+        if settle_minutes > 0
+        else now.isoformat()
+    )
 
     dst = sqlite3.connect(str(index_path), timeout=30.0)
+    try:
+        ver_row = dst.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+    except sqlite3.OperationalError:
+        ver_row = None
+    if not ver_row or ver_row[0] != SCHEMA_VERSION:
+        dst.close()
+        logger.info("History index schema outdated; rebuilding to version %s", SCHEMA_VERSION)
+        return build_index(db_path, index_path, nicknames, settle_minutes=settle_minutes)
+
     src = sqlite3.connect(str(db_path), timeout=30.0)
     try:
         _init_index_schema(dst)
         row = dst.execute("SELECT value FROM meta WHERE key = 'last_timestamp'").fetchone()
         last_ts = row[0] if row else None
-        if last_ts:
+
+        refresh_since: str | None = None
+        if refresh_hours > 0 and _SUPPORTS_CONTENTLESS_DELETE:
+            refresh_since = (now - datetime.timedelta(hours=refresh_hours)).isoformat()
+
+        if refresh_since is not None:
+            stale = dst.execute(
+                "SELECT rowid, start_time FROM chunks WHERE end_time >= ?",
+                (refresh_since,),
+            ).fetchall()
+            fetch_since = refresh_since
+            if stale:
+                earliest_stale = min(r[1] for r in stale)
+                if earliest_stale < fetch_since:
+                    fetch_since = earliest_stale
+            if last_ts and last_ts < fetch_since:
+                fetch_since = last_ts
+            rows = src.execute(
+                """
+                SELECT id, channel_id, channel_name, author_id, author_name,
+                       content, timestamp, reply_to_id, reply_to_author,
+                       reply_to_content, reactions
+                FROM message_history
+                WHERE timestamp >= ? AND timestamp <= ?
+                ORDER BY channel_id, timestamp, id
+                """,
+                (fetch_since, cutoff),
+            ).fetchall()
+        elif last_ts:
+            stale = []
             rows = src.execute(
                 """
                 SELECT id, channel_id, channel_name, author_id, author_name,
@@ -438,6 +800,7 @@ def update_index(
                 (last_ts, cutoff),
             ).fetchall()
         else:
+            stale = []
             rows = src.execute(
                 """
                 SELECT id, channel_id, channel_name, author_id, author_name,
@@ -450,25 +813,39 @@ def update_index(
                 (cutoff,),
             ).fetchall()
 
-        if not rows:
+        if not rows and not stale:
             return 0, None
 
         by_channel: dict[int, list[tuple]] = {}
-        latest_ts = rows[0][6]
+        latest_ts = last_ts
         for r in rows:
             by_channel.setdefault(r[1], []).append(r)
-            if r[6] > latest_ts:
+            if latest_ts is None or r[6] > latest_ts:
                 latest_ts = r[6]
 
         added = 0
         with dst:
+            if stale:
+                stale_ids = [(r[0],) for r in stale]
+                dst.executemany("DELETE FROM chunks_fts WHERE rowid = ?", stale_ids)
+                dst.executemany("DELETE FROM chunks WHERE rowid = ?", stale_ids)
+            if refresh_since is not None:
+                stale_hl = dst.execute(
+                    "SELECT id FROM highlights WHERE timestamp >= ?",
+                    (fetch_since,),
+                ).fetchall()
+                if stale_hl:
+                    dst.executemany("DELETE FROM highlights_fts WHERE rowid = ?", stale_hl)
+                    dst.executemany("DELETE FROM highlights WHERE id = ?", stale_hl)
             for ch_rows in by_channel.values():
                 groups = _group_channel_messages(ch_rows)
                 added += _insert_groups(dst, groups, nicknames)
-            dst.execute(
-                "INSERT OR REPLACE INTO meta(key, value) VALUES ('last_timestamp', ?)",
-                (latest_ts,),
-            )
+                _insert_highlights(dst, ch_rows, nicknames)
+            if latest_ts:
+                dst.execute(
+                    "INSERT OR REPLACE INTO meta(key, value) VALUES ('last_timestamp', ?)",
+                    (latest_ts,),
+                )
         return added, latest_ts
     finally:
         dst.close()
@@ -616,30 +993,52 @@ class HistorySearch:
                 direction = "DESC" if sort == "newest" else "ASC"
                 starts: dict[str, tuple[str, int]] = {}
                 for q in queries:
-                    expr = _fts_query(q, operator="AND")
-                    if not expr:
+                    tokens = _query_tokens(q)
+                    if not tokens:
                         continue
-                    for cid, start_t, rowid in conn.execute(
-                        f"""
-                        SELECT c.id, c.start_time, c.rowid
-                        FROM chunks_fts
-                        JOIN chunks c ON c.rowid = chunks_fts.rowid
-                        WHERE chunks_fts MATCH ?{extra}
-                        ORDER BY c.start_time {direction}
-                        LIMIT ?
-                        """,
-                        [expr, *where_params, k],
-                    ):
-                        starts[cid] = (start_t, rowid)
+                    has_stem = any(len(t) >= 4 and not t.isdigit() for t in tokens)
+                    attempts: list[tuple[str, bool]] = [("AND", False)]
+                    if has_stem:
+                        attempts.append(("AND", True))
+                    if len(tokens) > 1:
+                        attempts.append(("OR", False))
+                        if has_stem:
+                            attempts.append(("OR", True))
+                    for op, pref in attempts:
+                        expr = _fts_expr(tokens, operator=op, prefix=pref)
+                        if not expr:
+                            continue
+                        rows = conn.execute(
+                            f"""
+                            SELECT c.id, c.start_time, c.rowid
+                            FROM chunks_fts
+                            JOIN chunks c ON c.rowid = chunks_fts.rowid
+                            WHERE chunks_fts MATCH ?{extra}
+                            ORDER BY c.start_time {direction}
+                            LIMIT ?
+                            """,
+                            [expr, *where_params, k],
+                        ).fetchall()
+                        if rows:
+                            for cid, start_t, rowid in rows:
+                                starts[cid] = (start_t, rowid)
+                            break
                 ordered = sorted(
                     starts.items(), key=lambda kv: kv[1][0], reverse=(sort == "newest")
                 )[:k]
                 hits = self._hits_by_rowids(conn, [rowid for _, (_, rowid) in ordered])
             elif sort == "top":
                 seen: dict[int, tuple] = {}
-                for op in ("AND", "OR"):
+                for op, pref in (("AND", False), ("AND", True), ("OR", False), ("OR", True)):
                     for q in queries:
-                        expr = _fts_query(q, operator=op)
+                        tokens = _query_tokens(q)
+                        if not tokens:
+                            continue
+                        if pref and not any(len(t) >= 4 and not t.isdigit() for t in tokens):
+                            continue
+                        if op == "OR" and len(tokens) == 1:
+                            continue
+                        expr = _fts_expr(tokens, operator=op, prefix=pref)
                         if not expr:
                             continue
                         for row in conn.execute(
@@ -661,29 +1060,61 @@ class HistorySearch:
                 ranked = sorted(seen.values(), key=lambda r: (-r[1], r[2]))[:k]
                 hits = [_row_to_hit(r[3:], float(r[1])) for r in ranked]
             else:
-                ranked_lists: list[list[tuple]] = []
+                weighted_lists: list[tuple[list[tuple], float]] = []
+                query_tops: list[str] = []
+
+                def _run_ranked(expr: str) -> list[tuple]:
+                    if not expr:
+                        return []
+                    rows = conn.execute(
+                        f"""
+                        SELECT c.id, c.document, c.channel_id, c.channel_name,
+                               c.start_time, c.end_time, c.participant_ids,
+                               bm25(chunks_fts), c.reaction_count
+                        FROM chunks_fts
+                        JOIN chunks c ON c.rowid = chunks_fts.rowid
+                        WHERE chunks_fts MATCH ?{extra}
+                        ORDER BY bm25(chunks_fts) ASC
+                        LIMIT ?
+                        """,
+                        [expr, *where_params, CANDIDATES_PER_LIST],
+                    ).fetchall()
+                    # Gentle reaction boost so reacted discussions edge out 0-react noise.
+                    rows.sort(key=lambda r: r[7] * (1.0 + 0.08 * math.log1p(max(0, r[8]))))
+                    return rows
+
                 for q in queries:
-                    for op in ("OR", "AND") if len(q.split()) > 1 else ("OR",):
-                        expr = _fts_query(q, operator=op)
-                        if not expr:
-                            continue
-                        rows = conn.execute(
-                            f"""
-                            SELECT c.id, c.document, c.channel_id, c.channel_name,
-                                   c.start_time, c.end_time, c.participant_ids,
-                                   bm25(chunks_fts), c.reaction_count
-                            FROM chunks_fts
-                            JOIN chunks c ON c.rowid = chunks_fts.rowid
-                            WHERE chunks_fts MATCH ?{extra}
-                            ORDER BY bm25(chunks_fts) ASC
-                            LIMIT ?
-                            """,
-                            [expr, *where_params, CANDIDATES_PER_LIST],
-                        ).fetchall()
-                        # Gentle reaction boost so reacted discussions edge out 0-react noise.
-                        rows.sort(key=lambda r: r[7] * (1.0 + 0.08 * math.log1p(max(0, r[8]))))
-                        ranked_lists.append(rows)
-                hits = _rrf_fuse(ranked_lists)[:k]
+                    tokens = _query_tokens(q)
+                    if not tokens:
+                        continue
+                    e_or = _run_ranked(_fts_expr(tokens, operator="OR", prefix=False))
+                    if e_or:
+                        weighted_lists.append((e_or, 1.0))
+                    e_and: list[tuple] = []
+                    if len(tokens) > 1:
+                        e_and = _run_ranked(_fts_expr(tokens, operator="AND", prefix=False))
+                        if e_and:
+                            weighted_lists.append((e_and, 1.0))
+
+                    p_and: list[tuple] = []
+                    p_or: list[tuple] = []
+                    if any(len(t) >= 4 and not t.isdigit() for t in tokens):
+                        if len(tokens) > 1:
+                            p_and = _run_ranked(_fts_expr(tokens, operator="AND", prefix=True))
+                            if p_and:
+                                weighted_lists.append((p_and, 0.85))
+                        if len(tokens) <= 5:
+                            p_or = _run_ranked(_fts_expr(tokens, operator="OR", prefix=True))
+                            if p_or:
+                                weighted_lists.append((p_or, 0.60))
+
+                    # Track each query's #1 match so a noisy query can't starve out another.
+                    for lst in (e_and, p_and, e_or, p_or):
+                        if lst:
+                            query_tops.append(lst[0][0])
+                            break
+
+                hits = _rrf_fuse(weighted_lists, k_out=k, query_tops=query_tops)[:k]
 
             if expand:
                 for hit in hits[:3]:
@@ -821,11 +1252,209 @@ class HistorySearch:
         year: int | None = None,
         limit: int = 10,
     ) -> list[Highlight]:
-        """Query top-reacted messages (`messages` table in db.sqlite3) for server lore."""
+        """Query top-reacted messages for server lore (index highlights first, db fallback)."""
+        limit = max(1, min(int(limit), 15))
+        idx_conn = self._connect_index()
+        if idx_conn is not None:
+            try:
+                has_tbl = idx_conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='highlights'"
+                ).fetchone()
+                if has_tbl:
+                    return self._highlights_from_index(
+                        idx_conn,
+                        person_ids=person_ids,
+                        person_names=person_names,
+                        query=query,
+                        year=year,
+                        limit=limit,
+                    )
+            finally:
+                idx_conn.close()
+        return self._highlights_from_db(
+            person_ids=person_ids,
+            person_names=person_names,
+            query=query,
+            year=year,
+            limit=limit,
+        )
+
+    def _highlights_from_index(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        person_ids: list[int] | None,
+        person_names: list[str] | None,
+        query: str | None,
+        year: int | None,
+        limit: int,
+    ) -> list[Highlight]:
+        query_tokens = _query_tokens(query or "")
+        name_tokens = [
+            tok
+            for name in (person_names or [])
+            for tok in _WORD_RE.findall(fold(name))
+            if len(tok) >= 3
+        ]
+        # Deduplicate while preserving order
+        name_tokens = list(dict.fromkeys(name_tokens))
+        year_clauses: list[str] = []
+        year_params: list = []
+        if year:
+            year_clauses.append("h.timestamp >= ? AND h.timestamp < ?")
+            year_params.extend([f"{int(year):04d}-01-01", f"{int(year) + 1:04d}-01-01"])
+
+        def _to_hl(row: tuple) -> Highlight:
+            return Highlight(
+                message_id=row[0],
+                author_id=row[1],
+                content=row[2] or "",
+                timestamp=row[3] or "",
+                reaction_count=int(row[4] or 0),
+                reply_to_author=row[5],
+                reply_to_content=row[6],
+            )
+
+        # 1. Person lore without keyword filter: half BY them, half ABOUT them.
+        if person_ids and not query_tokens:
+            by_limit = max(1, (limit + 1) // 2)
+            placeholders = ", ".join("?" for _ in person_ids)
+            where_by = [f"h.author_id IN ({placeholders})", *year_clauses]
+            by_rows = conn.execute(
+                f"""
+                SELECT h.id, h.author_id, h.content, h.timestamp, h.reaction_count,
+                       h.reply_to_author, h.reply_to_content
+                FROM highlights h
+                WHERE {" AND ".join(where_by)}
+                ORDER BY h.reaction_count DESC
+                LIMIT ?
+                """,
+                [*person_ids, *year_params, by_limit],
+            ).fetchall()
+            results = [_to_hl(r) for r in by_rows]
+            seen_ids = {h.message_id for h in results}
+
+            about_limit = limit - len(results)
+            if about_limit > 0:
+                about_candidates: dict[int, tuple] = {}
+                where_other = [f"h.author_id NOT IN ({placeholders})", *year_clauses]
+                # Messages @-mentioning them
+                like_clauses = " OR ".join("h.participant_ids LIKE ?" for _ in person_ids)
+                like_params = [f"%,{int(pid)},%" for pid in person_ids]
+                for r in conn.execute(
+                    f"""
+                    SELECT h.id, h.author_id, h.content, h.timestamp, h.reaction_count,
+                           h.reply_to_author, h.reply_to_content
+                    FROM highlights h
+                    WHERE {" AND ".join([*where_other, f"({like_clauses})"])}
+                    ORDER BY h.reaction_count DESC
+                    LIMIT ?
+                    """,
+                    [*person_ids, *year_params, *like_params, about_limit * 2],
+                ):
+                    if r[0] not in seen_ids:
+                        about_candidates[r[0]] = r
+                # Messages naming them (with Albanian prefix matching)
+                if name_tokens:
+                    name_expr = " OR ".join(
+                        f'"{stem_prefix(t)}"*' if len(t) >= 4 else f'"{t}"' for t in name_tokens[:8]
+                    )
+                    for r in conn.execute(
+                        f"""
+                        SELECT h.id, h.author_id, h.content, h.timestamp, h.reaction_count,
+                               h.reply_to_author, h.reply_to_content
+                        FROM highlights_fts
+                        JOIN highlights h ON h.id = highlights_fts.rowid
+                        WHERE highlights_fts MATCH ? AND {" AND ".join(where_other)}
+                        ORDER BY h.reaction_count DESC
+                        LIMIT ?
+                        """,
+                        [name_expr, *person_ids, *year_params, about_limit * 2],
+                    ):
+                        if r[0] not in seen_ids:
+                            about_candidates.setdefault(r[0], r)
+                about_ranked = sorted(
+                    about_candidates.values(), key=lambda r: int(r[4] or 0), reverse=True
+                )[:about_limit]
+                results.extend(_to_hl(r) for r in about_ranked)
+            return results
+
+        # 2. Keyword query inside highlights (FTS5 with exact -> prefix -> OR fallback)
+        if query_tokens:
+            clauses = [*year_clauses]
+            params = [*year_params]
+            if person_ids:
+                placeholders = ", ".join("?" for _ in person_ids)
+                clauses.append(f"h.author_id IN ({placeholders})")
+                params.extend(person_ids)
+            extra = f" AND {' AND '.join(clauses)}" if clauses else ""
+            has_stem = any(len(t) >= 4 and not t.isdigit() for t in query_tokens)
+            attempts: list[tuple[str, bool]] = [("AND", False)]
+            if has_stem:
+                attempts.append(("AND", True))
+            if len(query_tokens) > 1:
+                attempts.append(("OR", False))
+                if has_stem:
+                    attempts.append(("OR", True))
+            for op, pref in attempts:
+                expr = _fts_expr(query_tokens, operator=op, prefix=pref)
+                if not expr:
+                    continue
+                rows = conn.execute(
+                    f"""
+                    SELECT h.id, h.author_id, h.content, h.timestamp, h.reaction_count,
+                           h.reply_to_author, h.reply_to_content
+                    FROM highlights_fts
+                    JOIN highlights h ON h.id = highlights_fts.rowid
+                    WHERE highlights_fts MATCH ?{extra}
+                    ORDER BY h.reaction_count DESC
+                    LIMIT ?
+                    """,
+                    [expr, *params, limit],
+                ).fetchall()
+                if rows:
+                    return [_to_hl(r) for r in rows]
+            return []
+
+        # 3. Broad / yearly highlights (diversified: max 2 per channel)
+        where = f"WHERE {' AND '.join(year_clauses)}" if year_clauses else ""
+        sql = f"""
+            SELECT h.id, h.author_id, h.content, h.timestamp, h.reaction_count,
+                   h.reply_to_author, h.reply_to_content, h.channel_id
+            FROM highlights h
+            {where}
+            ORDER BY h.reaction_count DESC
+        """
+        picked: list[Highlight] = []
+        overflow: list[Highlight] = []
+        per_channel: dict[int, int] = {}
+        for row in conn.execute(sql, year_params):
+            ch_id = row[7]
+            hl = _to_hl(row[:7])
+            if per_channel.get(ch_id, 0) < 2:
+                picked.append(hl)
+                per_channel[ch_id] = per_channel.get(ch_id, 0) + 1
+                if len(picked) >= limit:
+                    break
+            elif len(overflow) < limit:
+                overflow.append(hl)
+        if len(picked) < limit:
+            picked.extend(overflow[: limit - len(picked)])
+        return picked
+
+    def _highlights_from_db(
+        self,
+        *,
+        person_ids: list[int] | None = None,
+        person_names: list[str] | None = None,
+        query: str | None = None,
+        year: int | None = None,
+        limit: int = 10,
+    ) -> list[Highlight]:
+        """Fallback highlights query directly against `messages` table in db.sqlite3."""
         conn = self._connect_db()
         if conn is None:
             return []
-        limit = max(1, min(int(limit), 15))
         query_words = _WORD_RE.findall(fold(query or ""))
         name_tokens = [fold(n) for n in (person_names or []) if len(fold(n)) >= 3]
         year_clauses: list[str] = []
@@ -960,15 +1589,33 @@ class HistorySearch:
             conn.close()
 
 
-def _rrf_fuse(ranked_lists: list[list[tuple]], k: int = RRF_K) -> list[HistoryHit]:
+def _rrf_fuse(
+    weighted_lists: list[tuple[list[tuple], float]],
+    k: int = RRF_K,
+    *,
+    k_out: int = 8,
+    query_tops: list[str] | None = None,
+) -> list[HistoryHit]:
     scores: dict[str, float] = {}
     rows: dict[str, tuple] = {}
-    for result in ranked_lists:
+    for result, weight in weighted_lists:
         for rank, row in enumerate(result):
             cid = row[0]
-            scores[cid] = scores.get(cid, 0.0) + 1.0 / (k + rank + 1)
+            scores[cid] = scores.get(cid, 0.0) + weight / (k + rank + 1)
             rows.setdefault(cid, row[:7])
     ordered = sorted(scores, key=lambda cid: scores[cid], reverse=True)
+    if query_tops and len(query_tops) > 1 and len(ordered) > k_out:
+        top = ordered[:k_out]
+        top_set = set(top)
+        extras: list[str] = []
+        for cid in query_tops:
+            if cid in rows and cid not in top_set and cid not in extras:
+                extras.append(cid)
+        if extras:
+            keep = max(4, k_out - len(extras))
+            placed = top[:keep] + extras[: k_out - keep]
+            placed_set = set(placed)
+            ordered = placed + [cid for cid in ordered if cid not in placed_set]
     return [_row_to_hit(rows[cid], scores[cid]) for cid in ordered]
 
 

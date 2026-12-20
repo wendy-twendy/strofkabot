@@ -12,6 +12,7 @@ from strofkabot.assistant.history import (
     SearchFilters,
     build_index,
     fold,
+    stem_prefix,
     update_index,
 )
 
@@ -256,3 +257,230 @@ async def test_year_highlights_diversify_across_channels(tmp_path: Path):
     hits = await hs.highlights(year=2020, limit=4)
     # At most 2 from channel 10, so channels 20 and 30 both surface in top 4
     assert [h.message_id for h in hits] == [1, 2, 5, 6]
+
+
+async def test_stem_prefix_matches_albanian_and_english_endings(tmp_path: Path):
+    """Inflected Albanian and English words match base-form queries cleanly."""
+    assert stem_prefix("biblioteke") == "bibliotek"
+    assert stem_prefix("shkolles") == "shkoll"
+    assert stem_prefix("dokumentet") == "dokument"
+    assert stem_prefix("guitars") == "guitar"
+
+    db_path = tmp_path / "db.sqlite3"
+    idx_path = tmp_path / "history_search.sqlite3"
+    conn = _make_source_db(db_path)
+    _add_hist(
+        conn,
+        1,
+        10,
+        "general",
+        ANA_ID,
+        "Ana",
+        "Shkuam te biblioteken e qytetit per librin e shkolles",
+        "2024-04-10T12:00:00+00:00",
+    )
+    _add_hist(
+        conn,
+        2,
+        10,
+        "general",
+        BEN_ID,
+        "Ben",
+        "Duhet te gjejme dokumentet e projektit para mbledhjes",
+        "2025-01-20T12:00:00+00:00",
+    )
+    _add_hist(
+        conn,
+        3,
+        10,
+        "general",
+        CAT_ID,
+        "Cat",
+        "We visited three museums and bought two vintage guitars yesterday",
+        "2022-03-01T12:00:00+00:00",
+    )
+    conn.commit()
+    conn.close()
+
+    build_index(db_path, idx_path, NICKS)
+    hs = HistorySearch(idx_path, db_path)
+
+    hits1 = await hs.search(["biblioteke", "qyteti", "shkolle"])
+    assert hits1 and hits1[0].chunk_id == "10:1"
+
+    hits2 = await hs.search(["dokument projekt"])
+    assert hits2 and hits2[0].chunk_id == "10:2"
+
+    hits3 = await hs.search(["guitar"])
+    assert hits3 and hits3[0].chunk_id == "10:3"
+
+    hits4 = await hs.search(["museum"])
+    assert hits4 and hits4[0].chunk_id == "10:3"
+
+    # oldest/newest also fall back to stem-prefix and OR when exact AND misses
+    oldest = await hs.search(["biblioteke shkolle"], sort="oldest")
+    assert oldest and oldest[0].chunk_id == "10:1"
+    newest = await hs.search(["dokument nonexistent"], sort="newest")
+    assert newest and newest[0].chunk_id == "10:2"
+
+
+async def test_selective_url_cleaning_drops_media_noise_keeps_informative_slugs(tmp_path: Path):
+    db_path = tmp_path / "db.sqlite3"
+    idx_path = tmp_path / "history_search.sqlite3"
+    conn = _make_source_db(db_path)
+    _add_hist(
+        conn,
+        1,
+        10,
+        "general",
+        ANA_ID,
+        "Ana",
+        "https://tenor.com/view/sample-cat-dance-gif-123456",
+        "2023-01-01T10:00:00+00:00",
+    )
+    _add_hist(
+        conn,
+        2,
+        10,
+        "general",
+        BEN_ID,
+        "Ben",
+        "https://x.com/example/status/999999999999999999",
+        "2023-02-01T10:00:00+00:00",
+    )
+    _add_hist(
+        conn,
+        3,
+        10,
+        "general",
+        CAT_ID,
+        "Cat",
+        "https://www.puzzle-site.example.org/crossword/",
+        "2022-01-10T10:00:00+00:00",
+    )
+    _add_hist(
+        conn,
+        4,
+        10,
+        "general",
+        ANA_ID,
+        "Ana",
+        "https://travel.example.org/wp-content/uploads/2020/06/Summer-Hiking-Guide.pdf",
+        "2024-02-01T10:00:00+00:00",
+    )
+    conn.commit()
+    conn.close()
+
+    build_index(db_path, idx_path, NICKS)
+    hs = HistorySearch(idx_path, db_path)
+
+    # Noisy media/social URLs do not pollute FTS5
+    assert await hs.search(["gif"]) == []
+    assert await hs.search(["view"]) == []
+    assert await hs.search(["status"]) == []
+    # Numeric date segments in URLs (like /2020/) do not pollute FTS5
+    assert await hs.search(["2020"]) == []
+    # Informative site domains and slugs remain searchable
+    puzzle = await hs.search(["crossword"])
+    assert [h.chunk_id for h in puzzle] == ["10:3"]
+    guide = await hs.search(["travel hiking"])
+    assert [h.chunk_id for h in guide] == ["10:4"]
+
+
+async def test_index_highlights_cover_mentions_emojis_short_liners_and_fts(tmp_path: Path):
+    """Index-backed highlights capture viral messages MessageFilter excluded and use FTS5."""
+    db_path = tmp_path / "db.sqlite3"
+    idx_path = tmp_path / "history_search.sqlite3"
+    conn = _make_source_db(db_path)
+    # Viral short one-liner, @mention roast, custom emoji banger, and @everyone announcement
+    _add_hist(conn, 1, 10, "gen", ANA_ID, "Ana", "baz", "2023-05-01T10:00:00+00:00", reacts=20)
+    _add_hist(
+        conn,
+        2,
+        20,
+        "gen2",
+        BEN_ID,
+        "Ben",
+        f"<@{ANA_ID}> ha byrekun <:party:123456789012345678>",
+        "2023-05-02T10:00:00+00:00",
+        reacts=35,
+    )
+    _add_hist(
+        conn,
+        3,
+        30,
+        "ann",
+        CAT_ID,
+        "Cat",
+        "@everyone gezojme pervjetorin e serverit",
+        "2023-05-03T10:00:00+00:00",
+        reacts=150,
+    )
+    # Image-only / bare GIF should NOT appear as highlights
+    _add_hist(conn, 4, 10, "gen", ANA_ID, "Ana", "", "2023-05-04T10:00:00+00:00", reacts=99)
+    _add_hist(
+        conn,
+        5,
+        10,
+        "gen",
+        ANA_ID,
+        "Ana",
+        "https://tenor.com/view/laugh-gif-12345",
+        "2023-05-05T10:00:00+00:00",
+        reacts=88,
+    )
+    conn.commit()
+    conn.close()
+
+    build_index(db_path, idx_path, NICKS)
+    hs = HistorySearch(idx_path, db_path)
+
+    all_top = await hs.highlights(year=2023, limit=5)
+    assert [h.message_id for h in all_top] == [3, 2, 1]
+
+    # Person lore finds both Ana's short banger and Ben's @mention roast of Ana
+    ana_lore = await hs.highlights(person_ids=[ANA_ID], person_names=["ana"], limit=4)
+    assert {h.message_id for h in ana_lore} == {1, 2}
+
+    # Keyword query uses FTS5 stem/prefix (byrek matches byrekun)
+    q_hits = await hs.highlights(query="byrek")
+    assert [h.message_id for h in q_hits] == [2]
+
+
+async def test_update_index_rolling_refresh_and_schema_rebuild(tmp_path: Path):
+    db_path = tmp_path / "db.sqlite3"
+    idx_path = tmp_path / "history_search.sqlite3"
+    now = datetime.datetime.now(datetime.UTC)
+    recent_ts = (now - datetime.timedelta(hours=2)).isoformat()
+
+    conn = _make_source_db(db_path)
+    _add_hist(conn, 1, 10, "gen", ANA_ID, "Ana", "fresh topic", recent_ts, reacts=0)
+    conn.commit()
+
+    build_index(db_path, idx_path, NICKS, settle_minutes=0)
+    hs = HistorySearch(idx_path, db_path)
+    assert await hs.highlights(query="fresh") == []
+
+    # Simulate reactions settling later in message_history, then rolling 48h refresh
+    conn.execute(
+        "UPDATE message_history SET reactions = ? WHERE id = 1",
+        (json.dumps([{"emoji": "🔥", "count": 15}]),),
+    )
+    conn.commit()
+    conn.close()
+
+    update_index(db_path, idx_path, NICKS, settle_minutes=0, refresh_hours=48)
+    hl = await hs.highlights(query="fresh")
+    assert len(hl) == 1 and hl[0].reaction_count == 15
+
+    # Outdated schema_version triggers automatic rebuild
+    ic = sqlite3.connect(str(idx_path))
+    with ic:
+        ic.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
+    ic.close()
+    count, _ = update_index(db_path, idx_path, NICKS, settle_minutes=0)
+    assert count == 1
+    ic = sqlite3.connect(str(idx_path))
+    ver = ic.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0]
+    ic.close()
+    assert ver == "2"

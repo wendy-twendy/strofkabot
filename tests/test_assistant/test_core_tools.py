@@ -391,6 +391,14 @@ def test_focus_lines_puts_part_divider_before_a_cut_window():
     assert focus_lines(lines[:3], ["x"], 5000) == (lines[:3], False)
 
 
+def test_focus_lines_centers_on_inflected_albanian_words():
+    lines = ["── 2024-04-10 10:00 · Ana", *[f"Ana: filler {i} words" for i in range(80)]]
+    lines += ["Ben: Shkuam te biblioteken e shkolles", "Ana: ok"]
+    shown, cut = focus_lines(lines, ["biblioteke", "shkolle"], 200)
+    assert cut
+    assert "Ben: Shkuam te biblioteken e shkolles" in shown
+
+
 def test_format_hits_refs_budgets_and_cut_marker():
     long_doc = "[Channel: general | 2023-05-01 20:00-21:00]\n[Participants: Ana]\n\n" + "\n".join(
         f"Ana: line {i} about nothing much" for i in range(200)
@@ -436,6 +444,25 @@ async def test_history_resolves_inflected_names():
     history = FakeHistory([hit()])
     await runner(history).run("server_history", '{"queries": ["byrek"], "people": ["Anës"]}')
     assert history.calls[0][1].people == [ANA_ID]
+
+
+async def test_history_filter_only_oldest_newest_top():
+    history = FakeHistory([hit()])
+    r = runner(history)
+    out_oldest = await r.run(
+        "server_history", '{"queries": [], "people": ["ana"], "sort": "oldest"}'
+    )
+    assert out_oldest.startswith("1 conversations, oldest first")
+    assert history.calls[0][0] == [] and history.calls[0][1].people == [ANA_ID]
+
+    out_newest = await r.run("server_history", '{"people": ["ana"], "sort": "newest"}')
+    assert out_newest.startswith("1 conversations, newest first")
+
+    # Empty queries with relevance or without any filter still returns a tool error
+    err_rel = await r.run("server_history", '{"queries": [], "people": ["ana"]}')
+    assert "Tool error" in err_rel
+    err_nofilter = await r.run("server_history", '{"queries": [], "sort": "oldest"}')
+    assert "Tool error" in err_nofilter
 
 
 async def test_system_prompt_lists_members():

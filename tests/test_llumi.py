@@ -98,8 +98,13 @@ class TestCogUnload:
             MockTaskManager.return_value = mock_task_manager
 
             cog = LlumiBot(bot, db, None, None, logger)
-            jobs = [MagicMock() for _ in range(3)]
-            cog.update_db_task, cog.update_usernames_task, cog.check_predictions_task = jobs
+            jobs = [MagicMock() for _ in range(4)]
+            (
+                cog.update_db_task,
+                cog.sync_recent_history_task,
+                cog.update_usernames_task,
+                cog.check_predictions_task,
+            ) = jobs
             await cog.cog_unload()
             for job in jobs:
                 job.cancel.assert_called_once()
@@ -125,9 +130,15 @@ class TestOnReady:
             cog = LlumiBot(bot, db, None, None, logger)
             # Mock the task loops
             cog.update_db_task = MagicMock()
+            cog.sync_recent_history_task = MagicMock()
             cog.update_usernames_task = MagicMock()
             cog.check_predictions_task = MagicMock()
-            for job in (cog.update_db_task, cog.update_usernames_task, cog.check_predictions_task):
+            for job in (
+                cog.update_db_task,
+                cog.sync_recent_history_task,
+                cog.update_usernames_task,
+                cog.check_predictions_task,
+            ):
                 job.is_running.return_value = False
             return cog
 
@@ -180,11 +191,17 @@ class TestOnReady:
 
         await cog.on_ready()
 
-        for job in (cog.update_db_task, cog.update_usernames_task, cog.check_predictions_task):
+        for job in (
+            cog.update_db_task,
+            cog.sync_recent_history_task,
+            cog.update_usernames_task,
+            cog.check_predictions_task,
+        ):
             job.is_running.return_value = True
         await cog.on_ready()
 
         cog.update_db_task.start.assert_called_once()
+        cog.sync_recent_history_task.start.assert_called_once()
         cog.update_usernames_task.start.assert_called_once()
         cog.check_predictions_task.start.assert_called_once()
 
@@ -210,6 +227,7 @@ class TestUpdateDbTask:
         with patch("strofkabot.llumi.BackgroundTaskManager") as MockTaskManager:
             mock_task_manager = MagicMock()
             mock_task_manager.update_db = AsyncMock()
+            mock_task_manager.update_history_index = AsyncMock(return_value=0)
             MockTaskManager.return_value = mock_task_manager
 
             cog = LlumiBot(bot, db, None, None, logger)
@@ -217,6 +235,7 @@ class TestUpdateDbTask:
             await cog.update_db_task.coro(cog)
 
             mock_task_manager.update_db.assert_called_once()
+            mock_task_manager.update_history_index.assert_awaited_once()
 
     async def test_logs_exception_on_error(self):
         """Test that exceptions are logged."""

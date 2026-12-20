@@ -34,6 +34,8 @@ from strofkabot.config import (
     DATABASE_FILE_LOCATION,
     GUILD_ID,
     HISTORY_INDEX_PATH,
+    HISTORY_REFRESH_HOURS,
+    HISTORY_SYNC_INTERVAL_MINUTES,
     NICKNAMES_FILE,
 )
 from strofkabot.db import Database
@@ -106,9 +108,24 @@ class LlumiBot(commands.Cog):
 
     async def cog_unload(self):
         """Clean up resources when cog is unloaded."""
-        for job in (self.update_db_task, self.update_usernames_task, self.check_predictions_task):
+        for job in (
+            self.update_db_task,
+            self.sync_recent_history_task,
+            self.update_usernames_task,
+            self.check_predictions_task,
+        ):
             job.cancel()
         await self.task_manager.close()
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        """Buffer live guild messages so server_history stays fresh between daily scrapes."""
+        if (
+            self.guild is not None
+            and message.guild is not None
+            and message.guild.id == self.guild.id
+        ):
+            self.task_manager.buffer_live_message(message)
 
     @commands.Cog.listener()
     async def on_ready(self):
@@ -127,7 +144,12 @@ class LlumiBot(commands.Cog):
         if self._network_cog:
             self._network_cog.set_guild(self.guild)
 
-        for job in (self.update_db_task, self.update_usernames_task, self.check_predictions_task):
+        for job in (
+            self.update_db_task,
+            self.sync_recent_history_task,
+            self.update_usernames_task,
+            self.check_predictions_task,
+        ):
             if not job.is_running():
                 job.start()
 
@@ -135,7 +157,10 @@ class LlumiBot(commands.Cog):
     async def update_db_task(self):
         try:
             await self.task_manager.update_db()
-            if await self.task_manager.update_history_index() and self.ai.history:
+            if (
+                await self.task_manager.update_history_index(refresh_hours=HISTORY_REFRESH_HOURS)
+                and self.ai.history
+            ):
                 self.ai.history.refresh()
         except Exception:
             self.logger.exception("Error during periodic database update.")
@@ -144,6 +169,16 @@ class LlumiBot(commands.Cog):
     async def scan_on_startup(self):
         # Finish the incremental startup scan before scheduling the next 04:00 run.
         await self.update_db_task()
+
+    @tasks.loop(minutes=HISTORY_SYNC_INTERVAL_MINUTES)
+    async def sync_recent_history_task(self):
+        if self.sync_recent_history_task.current_loop == 0:
+            return  # Startup scan is handled by update_db_task.before_loop
+        try:
+            if await self.task_manager.sync_recent_history() and self.ai.history:
+                self.ai.history.refresh()
+        except Exception:
+            self.logger.exception("Error during recent history sync.")
 
     @tasks.loop(hours=24)
     async def update_usernames_task(self):

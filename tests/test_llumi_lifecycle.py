@@ -109,9 +109,15 @@ class TestOnReady:
         cog = LlumiBot(mock_bot, mock_db, artan_quotes, None, mock_logger)
         # Mock the task methods to prevent actual task starting
         cog.update_db_task = MagicMock()
+        cog.sync_recent_history_task = MagicMock()
         cog.update_usernames_task = MagicMock()
         cog.check_predictions_task = MagicMock()
-        for job in (cog.update_db_task, cog.update_usernames_task, cog.check_predictions_task):
+        for job in (
+            cog.update_db_task,
+            cog.sync_recent_history_task,
+            cog.update_usernames_task,
+            cog.check_predictions_task,
+        ):
             job.is_running.return_value = False
 
         await cog.on_ready()
@@ -155,9 +161,15 @@ class TestOnReady:
         cog = LlumiBot(mock_bot, mock_db, artan_quotes, None, mock_logger)
         # Mock the task start methods
         cog.update_db_task = MagicMock()
+        cog.sync_recent_history_task = MagicMock()
         cog.update_usernames_task = MagicMock()
         cog.check_predictions_task = MagicMock()
-        for job in (cog.update_db_task, cog.update_usernames_task, cog.check_predictions_task):
+        for job in (
+            cog.update_db_task,
+            cog.sync_recent_history_task,
+            cog.update_usernames_task,
+            cog.check_predictions_task,
+        ):
             job.is_running.return_value = False
 
         await cog.on_ready()
@@ -174,3 +186,21 @@ async def test_scan_on_startup_and_daily_at_four_utc(llumi_cog):
     await cog.scan_on_startup()
     cog.task_manager.update_db.assert_awaited_once()
     cog.task_manager.update_history_index.assert_awaited_once()
+
+
+async def test_on_message_buffers_guild_messages_for_recent_sync(llumi_cog):
+    cog, *_ = llumi_cog
+    mock_guild = MagicMock(spec=discord.Guild)
+    mock_guild.id = GUILD_ID
+    cog.guild = mock_guild
+    cog.task_manager.buffer_live_message = MagicMock()
+
+    msg = MagicMock(spec=discord.Message)
+    msg.guild = mock_guild
+    await cog.on_message(msg)
+    cog.task_manager.buffer_live_message.assert_called_once_with(msg)
+
+    other_msg = MagicMock(spec=discord.Message)
+    other_msg.guild = None
+    await cog.on_message(other_msg)
+    cog.task_manager.buffer_live_message.assert_called_once()
