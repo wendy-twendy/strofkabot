@@ -8,66 +8,10 @@ from strofkabot.utils.data_processing import (
     calculate_echo_chamber_metrics,
     calculate_normalized_entropy,
     calculate_top_n_concentration,
-    fetch_hourly_activity_data,
     fetch_hourly_activity_data_for_month,
     fetch_hourly_activity_data_for_range,
     get_reaction_trade_data_for_month,
 )
-
-
-class TestFetchHourlyActivityData:
-    """Tests for fetch_hourly_activity_data function."""
-
-    @pytest.mark.asyncio
-    async def test_returns_none_when_no_data(self):
-        """Test that None is returned when no data exists."""
-        mock_db = MagicMock()
-        mock_db.get_hourly_activity_by_user = AsyncMock(return_value=[])
-
-        result = await fetch_hourly_activity_data(mock_db, user_id=12345)
-
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_returns_7x24_matrix(self):
-        """Test that result is a 7x24 matrix."""
-        mock_db = MagicMock()
-        # SQLite returns (day_of_week, hour, count)
-        # day 1 = Monday in SQLite, hour 10, count 5
-        mock_db.get_hourly_activity_by_user = AsyncMock(return_value=[(1, 10, 5), (2, 14, 3)])
-
-        result = await fetch_hourly_activity_data(mock_db, user_id=12345)
-
-        assert result.shape == (7, 24)
-
-    @pytest.mark.asyncio
-    async def test_maps_sqlite_days_correctly(self):
-        """Test that SQLite day mapping is correct (0=Sun -> 6, 1=Mon -> 0)."""
-        mock_db = MagicMock()
-        # SQLite: 0=Sunday, 1=Monday
-        mock_db.get_hourly_activity_by_user = AsyncMock(
-            return_value=[
-                (0, 12, 10),  # Sunday hour 12 -> row 6
-                (1, 12, 20),  # Monday hour 12 -> row 0
-            ]
-        )
-
-        result = await fetch_hourly_activity_data(mock_db, user_id=12345)
-
-        # Sunday (SQLite 0) should be at row 6 (our index)
-        assert result[6, 12] == 10
-        # Monday (SQLite 1) should be at row 0
-        assert result[0, 12] == 20
-
-    @pytest.mark.asyncio
-    async def test_passes_timezone_offset(self):
-        """Test that timezone offset is passed to database."""
-        mock_db = MagicMock()
-        mock_db.get_hourly_activity_by_user = AsyncMock(return_value=[])
-
-        await fetch_hourly_activity_data(mock_db, user_id=12345, timezone_offset=2)
-
-        mock_db.get_hourly_activity_by_user.assert_called_once_with(12345, 2)
 
 
 class TestFetchHourlyActivityDataForMonth:

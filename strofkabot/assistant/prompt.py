@@ -10,7 +10,6 @@ from __future__ import annotations
 import datetime
 
 from strofkabot.assistant.context import AskContext, ChatLine, age_label
-from strofkabot.assistant.style import StyleExample, render_examples
 
 try:
     from zoneinfo import ZoneInfo
@@ -45,7 +44,6 @@ The request has up to three blocks:
 - <reply_chain>: the messages it replies to (any age). Direct context.
 - <recent_chat>: what was said in the channel in the last couple of hours. BACKGROUND ONLY.
 Use recent chat only when the message to answer clearly points at it (pronouns like ky/kjo/ai/ajo/this/that, "what do you think?", a setup from a few messages ago, or an active back-and-forth). Otherwise ignore it completely — don't bring up its topics or continue other people's conversations.
-<style_examples> (when present): a handful of lines from this server that got big laughs, from unrelated topics. Absorb the raw Albanian attitude, slang, and sharp edge only — NEVER copy their format, length, topics, people, or phrasing, never quote or mention them, and don't answer them.
 Attached images belong to the message to answer (or the message it replies to). [image] markers in recent chat are pictures you cannot see. Messages from "Llumi" are yours.
 
 WHEN TO USE TOOLS (in this order)
@@ -95,18 +93,13 @@ def _span_label(span: datetime.timedelta) -> str:
     return f"{minutes} min" if minutes < 90 else f"{round(minutes / 60)} h"
 
 
-def render_text(ctx: AskContext, style_examples: list[StyleExample] | None = None) -> str:
+def render_text(ctx: AskContext) -> str:
     local_now = ctx.now.astimezone(LOCAL_TZ)
     parts = [
         f"Server: {ctx.server_name} · "
         f"internal date/time (do not mention unless asked): "
         f"{local_now.strftime('%A %d %B %Y, %H:%M')} (Albania time)"
     ]
-    if style_examples:
-        parts.append(
-            '<style_examples note="attitude and brevity only; never reuse these topics, jokes, or phrasing">\n'
-            f"{_safe(render_examples(style_examples))}\n</style_examples>"
-        )
     if ctx.recent:
         body = "\n".join(_line(line, ctx.now) for line in ctx.recent)
         span = _span_label(ctx.now - ctx.recent[0].sent)
@@ -118,7 +111,7 @@ def render_text(ctx: AskContext, style_examples: list[StyleExample] | None = Non
         parts.append(f"<reply_chain>\n{body}\n</reply_chain>")
     t = ctx.target
     reply = f' replying_to="{t.reply_to}"' if t.reply_to else ""
-    extras = " ".join(m for m in t.markers if m not in ("[image]", "[video]") or not ctx.images)
+    extras = " ".join(m for m in t.markers if m != "[image]" or not ctx.images)
     body = " ".join(p for p in (_safe(t.text.strip()), extras) if p) or "[no text]"
     parts.append(
         f'<message_to_answer from="{t.author}" sent="{age_label(t.sent, ctx.now)}"{reply}>\n'
@@ -129,10 +122,8 @@ def render_text(ctx: AskContext, style_examples: list[StyleExample] | None = Non
     return "\n\n".join(parts)
 
 
-def render_user_content(
-    ctx: AskContext, style_examples: list[StyleExample] | None = None
-) -> list[dict] | str:
-    text = render_text(ctx, style_examples)
+def render_user_content(ctx: AskContext) -> list[dict] | str:
+    text = render_text(ctx)
     if not ctx.images:
         return text
     content: list[dict] = [{"type": "text", "text": text}]

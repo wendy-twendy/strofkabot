@@ -928,16 +928,20 @@ async def test_scan_rolls_back_failed_batch_and_resumes_at_exact_message(
             raise RuntimeError("interrupted")
         await original(channel_id, date)
 
+    async def history_count() -> int:
+        async with db.conn.execute("SELECT COUNT(*) FROM message_history") as cur:
+            return (await cur.fetchone())[0]
+
     monkeypatch.setattr(db, "update_last_scanned_timestamp", fail_second_batch)
     await manager._process_channel(channel, cutoff)
     assert await db.get_last_scanned_timestamp(7) == timestamp
     assert await db.get_last_message_id(7) == base + 100
     assert (await db.fetch_user_monthly_stats(2, 2024, 1))[0] == 100
-    assert await db.get_history_message_count() == 100
+    assert await history_count() == 100
     monkeypatch.setattr(db, "update_last_scanned_timestamp", original)
     await manager._process_channel(channel, cutoff)
     assert (await db.fetch_user_monthly_stats(2, 2024, 1))[0] == 150
-    assert await db.get_history_message_count() == 150
+    assert await history_count() == 150
     assert await db.get_last_scanned_timestamp(7) == cutoff
 
 

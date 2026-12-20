@@ -5,18 +5,15 @@ from strofkabot.utils.data_processing import (
     calculate_echo_chamber_metrics,
     calculate_monthly_inflation,
     calculate_normalized_entropy,
-    calculate_reaction_percentage,
     calculate_top_n_concentration,
     calculate_yearly_inflation,
     fetch_gdp_data,
     fetch_hdi_data,
-    fetch_hourly_activity_data,
     fetch_hourly_activity_data_for_month,
     fetch_hourly_activity_data_for_range,
     fetch_inflation_data,
     get_reaction_trade_data,
     get_reaction_trade_data_for_month,
-    prepare_clustering_data,
 )
 from strofkabot.utils.date_utils import adjust_month, parse_prediction_date
 from strofkabot.utils.discord_helpers import (
@@ -28,8 +25,6 @@ from strofkabot.utils.discord_helpers import (
     format_yearly_trade_report,
     get_diversity_label,
     get_index_label,
-    get_member_names,
-    get_non_bot_member_ids,
     get_reply_info,
     handle_month_navigation,
     parse_rpm_args,
@@ -37,7 +32,7 @@ from strofkabot.utils.discord_helpers import (
     send_most_liked_stats,
     send_personal_stats,
 )
-from strofkabot.utils.nickname_loader import get_display_name, load_nicknames
+from strofkabot.utils.nickname_loader import load_nicknames
 from strofkabot.utils.reaction_graph import (
     build_affinity_graph,
     build_reaction_graph,
@@ -56,9 +51,6 @@ from strofkabot.utils.visualization import (
     create_monthly_inflation_plot,
     create_reaction_graph_plot,
     create_yearly_inflation_plot,
-    determine_figure_size,
-    generate_cluster_plot,
-    generate_reaction_matrix_plot,
 )
 
 __all__ = [
@@ -68,23 +60,19 @@ __all__ = [
     "calculate_echo_chamber_metrics",
     "calculate_monthly_inflation",
     "calculate_normalized_entropy",
-    "calculate_reaction_percentage",
     "calculate_top_n_concentration",
     "calculate_yearly_inflation",
     "fetch_gdp_data",
     "fetch_hdi_data",
-    "fetch_hourly_activity_data",
     "fetch_hourly_activity_data_for_month",
     "fetch_hourly_activity_data_for_range",
     "fetch_inflation_data",
     "get_reaction_trade_data",
     "get_reaction_trade_data_for_month",
-    "prepare_clustering_data",
     # Date utilities
     "adjust_month",
     "parse_prediction_date",
     # Nickname loader
-    "get_display_name",
     "load_nicknames",
     # Discord helpers
     "calculate_average_preference_share",
@@ -95,8 +83,6 @@ __all__ = [
     "format_yearly_trade_report",
     "get_diversity_label",
     "get_index_label",
-    "get_member_names",
-    "get_non_bot_member_ids",
     "get_reply_info",
     "handle_month_navigation",
     "parse_rpm_args",
@@ -120,7 +106,4 @@ __all__ = [
     "create_monthly_inflation_plot",
     "create_reaction_graph_plot",
     "create_yearly_inflation_plot",
-    "determine_figure_size",
-    "generate_cluster_plot",
-    "generate_reaction_matrix_plot",
 ]

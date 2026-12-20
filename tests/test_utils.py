@@ -5,25 +5,19 @@ Tests for utility functions in strofkabot/utils.py.
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
-import numpy as np
 import pytest
 
 from strofkabot.utils import (
     adjust_month,
     calculate_average_preference_share,
     calculate_monthly_inflation,
-    calculate_reaction_percentage,
     calculate_yearly_inflation,
-    determine_figure_size,
     fetch_gdp_data,
     fetch_hdi_data,
     fetch_inflation_data,
-    get_member_names,
-    get_non_bot_member_ids,
     get_reaction_trade_data,
     get_reply_info,
     parse_rpm_args,
-    prepare_clustering_data,
 )
 
 
@@ -210,54 +204,6 @@ class TestCalculateYearlyInflation:
         assert result == []
 
 
-class TestCalculateReactionPercentage:
-    """Tests for the calculate_reaction_percentage function."""
-
-    def test_basic_percentage_calculation(self):
-        """Test basic percentage calculation."""
-        graph = np.array([[0, 10, 20], [5, 0, 15], [10, 10, 0]])
-
-        result = calculate_reaction_percentage(graph)
-
-        # Row 0: total = 30, so [0, 33.33, 66.67]
-        assert result[0][1] == pytest.approx(33.33, abs=0.1)
-        assert result[0][2] == pytest.approx(66.67, abs=0.1)
-
-    def test_zero_row_handling(self):
-        """Test that rows with all zeros don't cause division errors."""
-        graph = np.array([[0, 0, 0], [5, 0, 5], [0, 0, 0]])
-
-        # Should not raise any errors
-        result = calculate_reaction_percentage(graph)
-
-        # Row 1 should be [50, 0, 50] (5/10 = 50%, 0/10 = 0%, 5/10 = 50%)
-        assert result[1][0] == 50
-        assert result[1][1] == 0
-        assert result[1][2] == 50
-        # Result should be a valid numpy array
-        assert isinstance(result, np.ndarray)
-        assert result.shape == (3, 3)
-
-
-class TestDetermineFigureSize:
-    """Tests for the determine_figure_size function."""
-
-    def test_minimum_size(self):
-        """Test that figure size has a minimum of 24."""
-        size = determine_figure_size(10)
-        assert size == 24
-
-    def test_scales_with_users(self):
-        """Test that figure size scales with number of users."""
-        size = determine_figure_size(50)
-        assert size == 50 * 0.6  # 30
-
-    def test_large_user_count(self):
-        """Test with large user count."""
-        size = determine_figure_size(100)
-        assert size == 60
-
-
 # ============================================================================
 # Phase 1.1: Easy Wins - Sync Functions with Discord Mocks
 # ============================================================================
@@ -398,162 +344,6 @@ class TestGetReplyInfo:
         assert reply_to_username == "testuser"
 
 
-class TestGetNonBotMemberIds:
-    """Tests for the get_non_bot_member_ids function."""
-
-    @pytest.mark.asyncio
-    async def test_mixed_members(self):
-        """Test filtering out bot members."""
-        mock_guild = MagicMock()
-
-        member1 = MagicMock()
-        member1.id = 111
-        member1.bot = False
-
-        member2 = MagicMock()
-        member2.id = 222
-        member2.bot = True  # Bot
-
-        member3 = MagicMock()
-        member3.id = 333
-        member3.bot = False
-
-        mock_guild.members = [member1, member2, member3]
-
-        result = await get_non_bot_member_ids(mock_guild)
-
-        assert result == [111, 333]
-        assert 222 not in result
-
-    @pytest.mark.asyncio
-    async def test_only_bots(self):
-        """Test guild with only bot members."""
-        mock_guild = MagicMock()
-
-        bot1 = MagicMock()
-        bot1.id = 111
-        bot1.bot = True
-
-        bot2 = MagicMock()
-        bot2.id = 222
-        bot2.bot = True
-
-        mock_guild.members = [bot1, bot2]
-
-        result = await get_non_bot_member_ids(mock_guild)
-
-        assert result == []
-
-    @pytest.mark.asyncio
-    async def test_only_humans(self):
-        """Test guild with only human members."""
-        mock_guild = MagicMock()
-
-        human1 = MagicMock()
-        human1.id = 111
-        human1.bot = False
-
-        human2 = MagicMock()
-        human2.id = 222
-        human2.bot = False
-
-        mock_guild.members = [human1, human2]
-
-        result = await get_non_bot_member_ids(mock_guild)
-
-        assert result == [111, 222]
-
-    @pytest.mark.asyncio
-    async def test_empty_guild(self):
-        """Test guild with no members."""
-        mock_guild = MagicMock()
-        mock_guild.members = []
-
-        result = await get_non_bot_member_ids(mock_guild)
-
-        assert result == []
-
-
-class TestPrepareClusteringData:
-    """Tests for the prepare_clustering_data function."""
-
-    def test_normal_data(self):
-        """Test normal reactions data transformation."""
-        mock_guild = MagicMock()
-
-        member1 = MagicMock()
-        member1.display_name = "Alice"
-        member2 = MagicMock()
-        member2.display_name = "Bob"
-
-        mock_guild.get_member = MagicMock(
-            side_effect=lambda uid: {111: member1, 222: member2}.get(uid)
-        )
-
-        reactions_data = {
-            111: {"given": 10, "received": 20},
-            222: {"given": 15, "received": 5},
-        }
-
-        data, member_names = prepare_clustering_data(mock_guild, reactions_data)
-
-        assert isinstance(data, np.ndarray)
-        assert data.shape == (2, 2)
-        assert len(member_names) == 2
-        # Data order depends on dict iteration, but both should be present
-        assert set(member_names) == {"Alice", "Bob"}
-
-    def test_missing_member(self):
-        """Test unknown user ID falls back to 'User {id}'."""
-        mock_guild = MagicMock()
-        mock_guild.get_member = MagicMock(return_value=None)
-
-        reactions_data = {
-            999: {"given": 5, "received": 10},
-        }
-
-        data, member_names = prepare_clustering_data(mock_guild, reactions_data)
-
-        assert member_names == ["User 999"]
-        assert data.shape == (1, 2)
-        assert list(data[0]) == [5, 10]
-
-    def test_missing_stats_keys(self):
-        """Test missing 'given' or 'received' keys default to 0."""
-        mock_guild = MagicMock()
-        member = MagicMock()
-        member.display_name = "Charlie"
-        mock_guild.get_member = MagicMock(return_value=member)
-
-        reactions_data = {
-            111: {},  # No 'given' or 'received' keys
-            222: {"given": 5},  # Missing 'received'
-            333: {"received": 10},  # Missing 'given'
-        }
-
-        data, member_names = prepare_clustering_data(mock_guild, reactions_data)
-
-        assert data.shape == (3, 2)
-        # All should have Charlie as name
-        assert all(name == "Charlie" for name in member_names)
-        # Check that missing keys default to 0
-        data_list = data.tolist()
-        assert [0, 0] in data_list
-        assert [5, 0] in data_list
-        assert [0, 10] in data_list
-
-    def test_empty_data(self):
-        """Test empty reactions_data."""
-        mock_guild = MagicMock()
-
-        reactions_data = {}
-
-        data, member_names = prepare_clustering_data(mock_guild, reactions_data)
-
-        assert data.shape == (0,)  # Empty numpy array
-        assert member_names == []
-
-
 class TestFetchInflationData:
     """Tests for the fetch_inflation_data function."""
 
@@ -597,77 +387,6 @@ class TestFetchInflationData:
 # ============================================================================
 # Phase 1.2: Async Database Functions
 # ============================================================================
-
-
-class TestGetMemberNames:
-    """Tests for the get_member_names function."""
-
-    @pytest.mark.asyncio
-    async def test_ascii_names(self):
-        """Test with normal ASCII display names."""
-        mock_guild = MagicMock()
-
-        member1 = MagicMock()
-        member1.display_name = "Alice"
-        member2 = MagicMock()
-        member2.display_name = "Bob"
-
-        mock_guild.get_member = MagicMock(
-            side_effect=lambda uid: {111: member1, 222: member2}.get(uid)
-        )
-
-        result = await get_member_names(mock_guild, [111, 222])
-
-        assert result == ["Alice", "Bob"]
-
-    @pytest.mark.asyncio
-    async def test_non_ascii_filtering(self):
-        """Test that non-ASCII characters are filtered out."""
-        mock_guild = MagicMock()
-
-        member = MagicMock()
-        member.display_name = "José🎭李明"  # Mix of ASCII, emoji, and Chinese
-
-        mock_guild.get_member = MagicMock(return_value=member)
-
-        result = await get_member_names(mock_guild, [111])
-
-        # Only ASCII chars remain: "Jos"
-        assert result == ["Jos"]
-
-    @pytest.mark.asyncio
-    async def test_missing_members(self):
-        """Test fallback for members not in guild."""
-        mock_guild = MagicMock()
-        mock_guild.get_member = MagicMock(return_value=None)
-
-        result = await get_member_names(mock_guild, [111, 222])
-
-        assert result == ["User 111", "User 222"]
-
-    @pytest.mark.asyncio
-    async def test_empty_name_fallback(self):
-        """Test that empty display name falls back to 'User {id}'."""
-        mock_guild = MagicMock()
-
-        member = MagicMock()
-        member.display_name = "🎭🎨"  # Only non-ASCII chars, will become empty after filtering
-
-        mock_guild.get_member = MagicMock(return_value=member)
-
-        result = await get_member_names(mock_guild, [999])
-
-        # After filtering, empty string -> falls back to "User {id}"
-        assert result == ["User 999"]
-
-    @pytest.mark.asyncio
-    async def test_empty_member_ids(self):
-        """Test with empty member IDs list."""
-        mock_guild = MagicMock()
-
-        result = await get_member_names(mock_guild, [])
-
-        assert result == []
 
 
 class TestFetchGdpData:

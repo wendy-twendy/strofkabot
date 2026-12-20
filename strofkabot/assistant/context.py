@@ -19,9 +19,7 @@ import discord
 from strofkabot.assistant.members import MemberDirectory
 from strofkabot.utils.ask_helpers import (
     download_and_encode_image,
-    extract_video_frames,
     is_image_attachment,
-    is_video_attachment,
 )
 
 logger = logging.getLogger(__name__)
@@ -80,8 +78,6 @@ def _markers(message) -> list[str]:
     for att in getattr(message, "attachments", []) or []:
         if is_image_attachment(att.filename):
             out.append("[image]")
-        elif is_video_attachment(att.filename):
-            out.append("[video]")
         else:
             out.append(f"[file: {att.filename}]")
     for sticker in getattr(message, "stickers", []) or []:
@@ -135,16 +131,13 @@ async def _parent(message):
 
 async def _media(message, limit: int) -> list[dict]:
     images: list[dict] = []
-    tasks = []
-    for att in [a for a in message.attachments if is_image_attachment(a.filename)][:3]:
-        tasks.append(download_and_encode_image(att.url, att.filename))
-    for att in [a for a in message.attachments if is_video_attachment(a.filename)][:1]:
-        tasks.append(extract_video_frames(att.url, att.filename))
+    tasks = [
+        download_and_encode_image(att.url, att.filename)
+        for att in [a for a in message.attachments if is_image_attachment(a.filename)][:3]
+    ]
     for result in await asyncio.gather(*tasks, return_exceptions=True):
         if isinstance(result, Exception):
             logger.warning("media download failed for message %s: %s", message.id, result)
-        elif isinstance(result, list):
-            images.extend(result)
         elif result:
             images.append(result)
     return images[:limit]

@@ -17,7 +17,6 @@ from openai import AsyncOpenAI
 from strofkabot.assistant.context import AskContext
 from strofkabot.assistant.members import MemberDirectory
 from strofkabot.assistant.prompt import render_user_content, system_prompt
-from strofkabot.assistant.style import StyleExample, pick
 from strofkabot.assistant.tools import ToolRunner, tool_specs
 from strofkabot.assistant.usage import CallRecord, usage_fields
 from strofkabot.rag.search import HistorySearch
@@ -148,7 +147,7 @@ def _reply_language_hint(text: str) -> str:
 
 
 _TRANSCRIPT_PREFIX_RE = re.compile(r"^\s*(?:\[[^\]]{1,40}\]\s*)?Llumi\s*:\s*", re.IGNORECASE)
-_BLOCK_TAG_RE = re.compile(r"</?(?:message_to_answer|reply_chain|recent_chat|style_examples)[^>]*>")
+_BLOCK_TAG_RE = re.compile(r"</?(?:message_to_answer|reply_chain|recent_chat)[^>]*>")
 # Numbered citation links some models add after web search: "[[1]](https://...)".
 # Sent before the last round: tool_choice "none" alone is not always obeyed, and a
 # model that keeps calling tools would leave the member with no reply.
@@ -252,8 +251,6 @@ class Assistant:
         history_k: int = 8,
         history_mode: str = "text",
         snippet_chars: int = 1800,
-        style_examples: list[StyleExample] | None = None,
-        style_examples_per_request: int = 6,
     ):
         self.client = client
         self.model = model
@@ -270,8 +267,6 @@ class Assistant:
         self.history_k = history_k
         self.history_mode = history_mode
         self.snippet_chars = snippet_chars
-        self.style_examples = style_examples or []
-        self.style_examples_per_request = style_examples_per_request
 
     def _record(self, record: CallRecord) -> None:
         if self.on_usage is not None:
@@ -434,18 +429,7 @@ class Assistant:
     ) -> Answer:
         messages: list[dict] = [
             {"role": "system", "content": system_prompt(runner.members.roster())},
-            {
-                "role": "user",
-                "content": render_user_content(
-                    ctx,
-                    pick(
-                        self.style_examples,
-                        self.style_examples_per_request,
-                        request_id,
-                        avoid_text=ctx.target.text,
-                    ),
-                ),
-            },
+            {"role": "user", "content": render_user_content(ctx)},
         ]
         answer = Answer(text="", ok=False)
         rounds = 0

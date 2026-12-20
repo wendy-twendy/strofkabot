@@ -148,63 +148,6 @@ async def get_reaction_trade_data_for_month(
     }
 
 
-def calculate_reaction_percentage(reaction_graph: np.ndarray) -> np.ndarray:
-    """Convert reaction counts to percentages per user."""
-    row_sums = reaction_graph.sum(axis=1, keepdims=True)
-    percentage = np.zeros_like(reaction_graph, dtype=float)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        np.divide(reaction_graph, row_sums, out=percentage, where=row_sums != 0)
-        percentage *= 100
-    return percentage
-
-
-def prepare_clustering_data(
-    guild: discord.Guild, reactions_data: dict
-) -> tuple[np.ndarray, list[str]]:
-    """Prepare data for K-means clustering."""
-    data = []
-    member_names = []
-    for user_id, stats in reactions_data.items():
-        data.append([stats.get("given", 0), stats.get("received", 0)])
-        member = guild.get_member(user_id)
-        member_names.append(member.display_name if member else f"User {user_id}")
-    return np.array(data), member_names
-
-
-async def fetch_hourly_activity_data(
-    message_history_db, user_id: int, timezone_offset: int = 0
-) -> np.ndarray | None:
-    """Fetch hourly activity data for a user and format as 2D array.
-
-    Args:
-        message_history_db: Database instance (with MessageHistoryMixin).
-        user_id: Discord user ID.
-        timezone_offset: Hours offset from UTC.
-
-    Returns:
-        7x24 numpy array where rows are days (Mon-Sun) and columns are hours (0-23).
-        Returns None if no data found.
-    """
-    raw_data = await message_history_db.get_hourly_activity_by_user(user_id, timezone_offset)
-
-    if not raw_data:
-        return None
-
-    # Initialize 7x24 matrix (days x hours)
-    activity_matrix = np.zeros((7, 24), dtype=int)
-
-    # SQLite %w: 0=Sunday, 1=Monday, ..., 6=Saturday
-    # We want: 0=Monday, 1=Tuesday, ..., 6=Sunday
-    # Conversion: (sqlite_day - 1) % 7 maps Sun(0)->6, Mon(1)->0, Tue(2)->1, etc.
-
-    for sqlite_day, hour, count in raw_data:
-        # Convert SQLite day (0=Sun) to display day (0=Mon)
-        display_day = (sqlite_day - 1) % 7
-        activity_matrix[display_day, hour] = count
-
-    return activity_matrix
-
-
 async def fetch_hourly_activity_data_for_month(
     message_history_db, user_id: int, year: int, month: int, timezone_offset: int = 0
 ) -> np.ndarray | None:

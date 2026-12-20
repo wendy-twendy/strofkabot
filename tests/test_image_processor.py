@@ -349,29 +349,3 @@ async def test_rejects_oversized_gif(tmp_path, caplog):
     assert await processor.process_attachment("unused", 42, "a.GIF", tmp_path) == (None, None)
     assert not (tmp_path / "42.gif").exists()
     assert "42" in caplog.text and "8388609" in caplog.text
-
-
-def test_recompress_dry_run_and_resume(tmp_path, capsys):
-    from scripts.recompress_attachments import main
-
-    subdir = tmp_path / "123"
-    subdir.mkdir()
-    paths = [subdir / "1.JPG", subdir / "2.png"]
-    for path in paths:
-        Image.new("RGB", (2560, 1280)).save(path)
-    original = [p.read_bytes() for p in paths]
-    assert main([str(tmp_path)]) == 0
-    estimate = capsys.readouterr().out
-    assert "2 files" in estimate
-    assert original == [p.read_bytes() for p in paths]
-    (subdir / "1.JPG.part").write_bytes(b"interrupted")
-    assert main([str(tmp_path), "--apply"]) == 0
-    savings = sum(len(data) - p.stat().st_size for data, p in zip(original, paths, strict=True))
-    assert f"{savings} bytes" in estimate
-    assert f"Saved {savings} bytes" in capsys.readouterr().out
-    assert not list(subdir.glob("*.part"))
-    for path, fmt in zip(paths, ["JPEG", "PNG"], strict=True):
-        with Image.open(path) as image:
-            assert image.format == fmt and image.size == (1280, 640)
-    assert main([str(tmp_path), "--apply"]) == 0
-    assert "0 files" in capsys.readouterr().out

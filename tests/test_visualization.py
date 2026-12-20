@@ -18,8 +18,6 @@ from strofkabot.utils import (
     create_hdi_plot,
     create_monthly_inflation_plot,
     create_yearly_inflation_plot,
-    generate_cluster_plot,
-    generate_reaction_matrix_plot,
 )
 
 
@@ -138,81 +136,6 @@ class TestHDIPlot:
         ]
 
         result = create_hdi_plot(data)
-
-        assert isinstance(result, io.BytesIO)
-
-
-class TestReactionMatrixPlot:
-    """Tests for reaction matrix heatmap visualization."""
-
-    def test_generate_reaction_matrix_plot_returns_bytesio(self):
-        """Test that reaction matrix plot returns BytesIO."""
-        data = np.array([[0, 50, 30], [40, 0, 60], [20, 30, 0]])
-        labels = ["User1", "User2", "User3"]
-        fig_size = 24
-
-        result = generate_reaction_matrix_plot(data, labels, fig_size)
-
-        assert isinstance(result, io.BytesIO)
-        result.seek(0)
-        assert result.read(4) == b"\x89PNG"
-
-    def test_reaction_matrix_handles_larger_data(self):
-        """Test reaction matrix with larger dataset."""
-        size = 10
-        data = np.random.rand(size, size) * 100
-        labels = [f"User{i}" for i in range(size)]
-        fig_size = 24
-
-        result = generate_reaction_matrix_plot(data, labels, fig_size)
-
-        assert isinstance(result, io.BytesIO)
-
-    def test_reaction_matrix_ready_for_reading(self):
-        """Test that reaction matrix plot is seeked to start."""
-        data = np.array([[0, 50], [50, 0]])
-        labels = ["A", "B"]
-
-        result = generate_reaction_matrix_plot(data, labels, 24)
-
-        assert result.tell() == 0
-
-
-class TestClusterPlot:
-    """Tests for clustering visualization."""
-
-    @pytest.mark.xfail(reason="Known seaborn compatibility issue with ListedColormap")
-    def test_generate_cluster_plot_returns_bytesio(self):
-        """Test that cluster plot returns BytesIO."""
-        data = np.array([[10, 20], [15, 25], [12, 22], [50, 60], [55, 65], [52, 62]])
-        labels = np.array([0, 0, 0, 1, 1, 1])
-        member_names = ["A", "B", "C", "D", "E", "F"]
-
-        result = generate_cluster_plot(data, labels, member_names)
-
-        assert isinstance(result, io.BytesIO)
-        result.seek(0)
-        assert result.read(4) == b"\x89PNG"
-
-    @pytest.mark.xfail(reason="Known seaborn compatibility issue with ListedColormap")
-    def test_cluster_plot_ready_for_reading(self):
-        """Test that cluster plot is seeked to start."""
-        data = np.array([[1, 2], [3, 4], [5, 6], [7, 8]])
-        labels = np.array([0, 0, 1, 1])
-        names = ["A", "B", "C", "D"]
-
-        result = generate_cluster_plot(data, labels, names)
-
-        assert result.tell() == 0
-
-    @pytest.mark.xfail(reason="Known seaborn compatibility issue with ListedColormap")
-    def test_cluster_plot_handles_multiple_clusters(self):
-        """Test cluster plot with 4 clusters."""
-        data = np.array([[1, 1], [2, 2], [10, 1], [11, 2], [1, 10], [2, 11], [10, 10], [11, 11]])
-        labels = np.array([0, 0, 1, 1, 2, 2, 3, 3])
-        names = ["A", "B", "C", "D", "E", "F", "G", "H"]
-
-        result = generate_cluster_plot(data, labels, names)
 
         assert isinstance(result, io.BytesIO)
 

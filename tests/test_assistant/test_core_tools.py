@@ -21,7 +21,6 @@ from strofkabot.assistant.core import (
     error_kind,
 )
 from strofkabot.assistant.members import Member, MemberDirectory
-from strofkabot.assistant.style import StyleExample
 from strofkabot.assistant.tools import ToolRunner, conversation_lines, focus_lines, format_hits
 from strofkabot.rag.search import HistoryHit, fold
 from tests.test_assistant.fakes import NOW, completion, fake_client, tool_call
@@ -510,19 +509,3 @@ async def test_reply_stopped_by_content_filter_counts_as_blocked():
     client, _ = fake_client([completion(None, finish="content_filter"), completion("nice try")])
     result = await assistant(client, []).answer(ctx(), MEMBERS, request_id="rb3")
     assert result.error == "blocked" and result.text == "nice try"
-
-
-async def test_a_few_style_examples_go_in_each_request():
-    pool = [StyleExample(f"ctx {i}", f"poolline{i}") for i in range(20)]
-    client, comp = fake_client([completion("ok"), completion("ok")])
-    bot = assistant(client, [], style_examples=pool, style_examples_per_request=4)
-    await bot.answer(ctx(), MEMBERS, request_id="a")
-    await bot.answer(ctx(), MEMBERS, request_id="b")
-    shown = [
-        [j for j in range(20) if f"poolline{j}\n" in c["messages"][1]["content"] + "\n"]
-        for c in comp.calls
-    ]
-    assert all(len(s) == 4 for s in shown) and shown[0] != shown[1]
-    assert (
-        "poolline" not in comp.calls[0]["messages"][0]["content"]
-    )  # not in the cached system prompt

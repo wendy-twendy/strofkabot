@@ -218,27 +218,6 @@ def get_reply_info(
     return reply_to_id, reply_to_author, reply_to_content, reply_to_author_id, reply_to_username
 
 
-async def get_member_names(guild: discord.Guild, member_ids: list[int]) -> list[str]:
-    """Convert member IDs to display names, filtering to ASCII characters."""
-    member_names = []
-    for user_id in member_ids:
-        member = guild.get_member(user_id)
-        if member:
-            name = (
-                "".join(char for char in member.display_name if ord(char) < 128)
-                or f"User {user_id}"
-            )
-            member_names.append(name)
-        else:
-            member_names.append(f"User {user_id}")
-    return member_names
-
-
-async def get_non_bot_member_ids(guild: discord.Guild) -> list[int]:
-    """Get IDs of all non-bot members in the guild."""
-    return [member.id for member in guild.members if not member.bot]
-
-
 def calculate_average_preference_share(
     rows: list[dict],
     min_unique_reactors: int = 5,

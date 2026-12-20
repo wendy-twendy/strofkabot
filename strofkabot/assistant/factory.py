@@ -10,7 +10,6 @@ from pathlib import Path
 from openai import AsyncOpenAI
 
 from strofkabot.assistant.core import Assistant
-from strofkabot.assistant.style import load_examples
 from strofkabot.assistant.usage import UsageLog
 from strofkabot.config import (
     ASSISTANT_MAX_TOKENS,
@@ -23,8 +22,6 @@ from strofkabot.config import (
     HISTORY_SEARCH_MODE,
     HISTORY_SNIPPET_CHARS,
     OPENROUTER_BASE_URL,
-    VOICE_EXAMPLES_FILE,
-    VOICE_EXAMPLES_PER_REQUEST,
     WEB_SEARCH_ENGINE,
     WEB_SEARCH_MAX_USES,
     WEB_SEARCH_MODE,
@@ -63,7 +60,6 @@ def build_ai(db_path: Path, store_dir: Path, logger: logging.Logger) -> AIParts:
     else:
         logger.warning("No history index at %s: server_history tool is off", store_dir)
 
-    style_examples = load_examples(VOICE_EXAMPLES_FILE) if VOICE_EXAMPLES_PER_REQUEST > 0 else []
     assistant = Assistant(
         client=client,
         model=ASSISTANT_MODEL,
@@ -80,15 +76,12 @@ def build_ai(db_path: Path, store_dir: Path, logger: logging.Logger) -> AIParts:
         history_k=HISTORY_SEARCH_K,
         history_mode=HISTORY_SEARCH_MODE,
         snippet_chars=HISTORY_SNIPPET_CHARS,
-        style_examples=style_examples,
-        style_examples_per_request=VOICE_EXAMPLES_PER_REQUEST,
     )
     logger.info(
-        "AI assistant ready: model=%s effort=%s web=%s history=%s voice_examples=%d",
+        "AI assistant ready: model=%s effort=%s web=%s history=%s",
         ASSISTANT_MODEL,
         ASSISTANT_REASONING_EFFORT,
         WEB_SEARCH_MODE,
         HISTORY_SEARCH_MODE if history is not None else "off",
-        len(style_examples),
     )
     return AIParts(assistant=assistant, usage=usage, history=history)

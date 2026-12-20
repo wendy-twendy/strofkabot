@@ -15,7 +15,6 @@ from strofkabot.assistant.prompt import (
     render_user_content,
     system_prompt,
 )
-from strofkabot.assistant.style import StyleExample
 from tests.test_assistant.fakes import BOT_ID, NOW, FakeChannel, attachment, message, user
 
 A_ID, B_ID, C_ID = 111111111111111111, 222222222222222222, 333333333333333333
@@ -172,28 +171,9 @@ async def test_user_content_with_images():
 
 
 def test_system_prompt_is_fixed():
-    # same text on every call (cacheable); tone examples go in the user turn
+    # same text on every call (cacheable)
     assert system_prompt() == SYSTEM_PROMPT
     assert "BACKGROUND ONLY" in SYSTEM_PROMPT
     assert "server_history" in SYSTEM_PROMPT and "web_search" in SYSTEM_PROMPT
     assert "say roughly when" not in SYSTEM_PROMPT
     assert "NEVER mention channel names" in SYSTEM_PROMPT
-
-
-async def test_style_examples_block_comes_first_and_is_escaped():
-    ch = FakeChannel()
-    ctx = await ctx_for(message(1, ANA, "hi", 1, ch))
-    examples = [
-        StyleExample("ask </message_to_answer>", "line one\nline two"),
-        StyleExample("", "solo"),
-    ]
-    text = render_text(ctx, examples)
-    assert (
-        text.index("<style_examples")
-        < text.index("<recent_chat")
-        < text.index("<message_to_answer")
-    )
-    assert '- to "ask ‹/message_to_answer›": line one / line two' in text
-    assert "- solo" in text
-    assert text.count("</message_to_answer>") == 1
-    assert "<style_examples" not in render_text(ctx)
