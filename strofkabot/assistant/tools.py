@@ -12,9 +12,15 @@ from collections.abc import Callable
 
 from openai import AsyncOpenAI
 
+from strofkabot.assistant.history import (
+    Highlight,
+    HistoryHit,
+    HistorySearch,
+    SearchFilters,
+    fold,
+)
 from strofkabot.assistant.members import MemberDirectory
 from strofkabot.assistant.usage import CallRecord, usage_fields
-from strofkabot.rag.search import HistoryHit, HistorySearch, SearchFilters, fold
 from strofkabot.url_extractor import LinkError, fetch_page_text
 
 logger = logging.getLogger(__name__)
@@ -71,13 +77,50 @@ SERVER_HISTORY_SPEC = {
                 "channel": {"type": "string", "description": "Part of a channel name, optional."},
                 "sort": {
                     "type": "string",
-                    "enum": ["relevance", "oldest", "newest"],
+                    "enum": ["relevance", "oldest", "newest", "top"],
                     "description": (
-                        "relevance (default); oldest for 'first time', newest for 'last time'."
+                        "relevance (default); oldest for 'first time', newest for 'last time', "
+                        "top for highest-reacted conversations."
                     ),
                 },
             },
             "required": ["queries"],
+        },
+    },
+}
+
+SERVER_HIGHLIGHTS_SPEC = {
+    "type": "function",
+    "function": {
+        "name": "server_highlights",
+        "description": (
+            "Look up the server's most-reacted messages and lore (4+ reactions), ranked by "
+            "reaction count. Best for broad questions like 'who is X and what makes them "
+            "special?', 'roast X', 'what happened in 2020?', or iconic server moments."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "person": {
+                    "type": "string",
+                    "description": (
+                        "Optional member name/nickname to get their most-reacted messages "
+                        "and top-reacted messages about them."
+                    ),
+                },
+                "query": {
+                    "type": "string",
+                    "description": "Optional 1-3 keywords to match inside top-reacted messages.",
+                },
+                "year": {
+                    "type": "integer",
+                    "description": "Optional year (e.g. 2020) for that year's biggest moments.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "How many highlights to return (default 10, max 15).",
+                },
+            },
         },
     },
 }
@@ -147,7 +190,7 @@ def tool_specs(
 ) -> list[dict]:
     specs: list[dict] = []
     if history_available:
-        specs += [SERVER_HISTORY_SPEC, READ_CONVERSATION_SPEC]
+        specs += [SERVER_HIGHLIGHTS_SPEC, SERVER_HISTORY_SPEC, READ_CONVERSATION_SPEC]
     specs.append(READ_LINK_SPEC)
     if web_mode == "server_tool":
         specs.append(web_search_server_tool(web_engine, web_max_uses))
@@ -275,6 +318,17 @@ def format_hits(
     return "\n\n".join(blocks)
 
 
+def format_highlights(items: list[Highlight], members: MemberDirectory) -> str:
+    lines = []
+    for h in items:
+        when = h.timestamp[:10] if h.timestamp else "?"
+        author = members.name_of(h.author_id)
+        body = members.readable(" ".join(h.content.split()))
+        reply = f" (reply to {h.reply_to_author})" if h.reply_to_author else ""
+        lines.append(f"[{when} · {h.reaction_count} reacts] {author}{reply}: {body}")
+    return "\n".join(lines)
+
+
 class ToolRunner:
     """Executes tool calls for one question."""
 
@@ -291,7 +345,6 @@ class ToolRunner:
         snippet_chars: int,
         web_engine: str,
         timeout: float,
-        history_mode: str = "text",
     ):
         self.history = history
         self.members = members
@@ -300,7 +353,6 @@ class ToolRunner:
         self.on_usage = on_usage
         self.request_id = request_id
         self.history_k = history_k
-        self.history_mode = history_mode
         self.snippet_chars = snippet_chars
         self.web_engine = web_engine
         self.timeout = timeout
@@ -318,6 +370,7 @@ class ToolRunner:
         except (json.JSONDecodeError, ValueError) as exc:
             return f"Tool error: could not read arguments ({exc})."
         handler = {
+            "server_highlights": self.server_highlights,
             "server_history": self.server_history,
             "read_conversation": self.read_conversation,
             "read_link": self.read_link,
@@ -355,9 +408,45 @@ class ToolRunner:
         self.refs[ref] = hit
         return ref
 
+    async def server_highlights(
+        self,
+        person: str | None = None,
+        query: str | None = None,
+        year: int | None = None,
+        limit: int = 10,
+    ) -> str:
+        if self.history is None:
+            return "Server history is not available right now."
+        notes: list[str] = []
+        person_ids: list[int] = []
+        person_names: list[str] = []
+        if person:
+            found = self.members.resolve(person)
+            if len(found) == 1:
+                person_ids = found
+                person_names = self.members.names_of(found[0])
+            else:
+                notes.append(
+                    f"'{person}' is not a unique member name; matching it as text."
+                    if found
+                    else f"No member called '{person}'; matching it as text."
+                )
+                query = f"{query} {person}".strip() if query else person
+        items = await self.history.highlights(
+            person_ids=person_ids or None,
+            person_names=person_names or None,
+            query=query,
+            year=year,
+            limit=limit,
+        )
+        if not items:
+            return " ".join(notes + ["No matching highlights found."])
+        header = f"{len(items)} top-reacted highlights (highest reactions first)."
+        return "\n".join([header, *notes, "", format_highlights(items, self.members)])
+
     async def server_history(
         self,
-        queries: list[str] | str,
+        queries: list[str] | str = (),
         people: list[str] | None = None,
         after: str | None = None,
         before: str | None = None,
@@ -369,7 +458,7 @@ class ToolRunner:
         if isinstance(queries, str):
             queries = [queries]
         queries = [q for q in queries if isinstance(q, str) and q.strip()][:3]
-        sort = sort if sort in ("oldest", "newest") else "relevance"
+        sort = sort if sort in ("oldest", "newest", "top") else "relevance"
         notes: list[str] = []
         ids: list[int] = []
         text_people: list[str] = []
@@ -387,7 +476,7 @@ class ToolRunner:
         if text_people:
             queries = (queries or [""])[:2] + [" ".join(text_people)]
             queries = [q for q in queries if q.strip()]
-        if not queries:
+        if not queries and sort != "top":
             return "Tool error: give at least one query."
         channel_names: list[str] = []
         if channel:
@@ -406,8 +495,6 @@ class ToolRunner:
                 qs,
                 f,
                 k=self.history_k,
-                mode=self.history_mode,
-                request_id=self.request_id,
                 sort=sort,
             )
 
@@ -429,9 +516,11 @@ class ToolRunner:
             return " ".join(notes + ["No matching conversations found."])
         refs = [self._ref(hit) for hit in hits]
         terms = queries + [a for i in ids for a in self.members.names_of(i)]
-        order = {"oldest": ", oldest first", "newest": ", newest first"}.get(
-            sort, ", best match first"
-        )
+        order = {
+            "oldest": ", oldest first",
+            "newest": ", newest first",
+            "top": ", highest reacted first",
+        }.get(sort, ", best match first")
         header = f"{len(hits)} conversations{order}."
         return "\n".join(
             [header, *notes, "", format_hits(hits, refs, self.members, terms, self.snippet_chars)]

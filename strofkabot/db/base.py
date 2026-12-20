@@ -184,6 +184,11 @@ class BaseDatabase:
                 reply_to_content TEXT
             );
 
+            CREATE INDEX IF NOT EXISTS idx_messages_author_reacts
+                ON messages(author_id, reaction_count DESC);
+            CREATE INDEX IF NOT EXISTS idx_messages_timestamp_reacts
+                ON messages(timestamp, reaction_count DESC);
+
             CREATE TABLE IF NOT EXISTS metadata (
                 key TEXT PRIMARY KEY,
                 value TEXT

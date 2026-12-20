@@ -174,7 +174,7 @@ async def test_scan_on_startup_and_daily_at_four_utc(llumi_cog):
     cog, *_ = llumi_cog
     assert cog.update_db_task.time == [datetime.time(4, tzinfo=datetime.UTC)]
     cog.task_manager.update_db = AsyncMock()
-    cog.task_manager.update_rag_embeddings = AsyncMock()
+    cog.task_manager.update_history_index = AsyncMock()
     await cog.scan_on_startup()
     cog.task_manager.update_db.assert_awaited_once()
-    cog.task_manager.update_rag_embeddings.assert_awaited_once()
+    cog.task_manager.update_history_index.assert_awaited_once()

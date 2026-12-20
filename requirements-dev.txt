@@ -38,10 +38,6 @@ audioop-lts==0.3.1 ; python_full_version >= '3.13'
     # via
     #   -c requirements.txt
     #   discord-py
-av==19.1.0
-    # via
-    #   -c requirements.txt
-    #   -r requirements.in
 certifi==2026.11.20
     # via
     #   -c requirements.txt
@@ -54,10 +50,7 @@ charset-normalizer==3.5.3
     #   htmldate
     #   trafilatura
 colorama==0.4.6 ; sys_platform == 'win32'
-    # via
-    #   -c requirements.txt
-    #   pytest
-    #   tqdm
+    # via pytest
 contourpy==1.4.0
     # via
     #   -c requirements.txt
@@ -77,10 +70,6 @@ dateparser==1.5.1
     #   -c requirements.txt
     #   -r requirements.in
     #   htmldate
-deprecation==2.1.0
-    # via
-    #   -c requirements.txt
-    #   lancedb
 discord-py==2.7.1
     # via
     #   -c requirements.txt
@@ -131,10 +120,6 @@ idna==3.22
     #   anyio
     #   httpx2
     #   yarl
-imageio==2.38.2
-    # via
-    #   -c requirements.txt
-    #   -r requirements.in
 iniconfig==2.3.1
     # via pytest
 jiter==0.21.0
@@ -145,18 +130,6 @@ kiwisolver==1.5.1
     # via
     #   -c requirements.txt
     #   matplotlib
-lance-namespace==0.13.0
-    # via
-    #   -c requirements.txt
-    #   lancedb
-lance-namespace-urllib3-client==0.13.0
-    # via
-    #   -c requirements.txt
-    #   lance-namespace
-lancedb==0.42.1
-    # via
-    #   -c requirements.txt
-    #   -r requirements.in
 lxml==6.2.1
     # via
     #   -c requirements.txt
@@ -185,8 +158,6 @@ numpy==2.5.5
     #   -r requirements.in
     #   adjusttext
     #   contourpy
-    #   imageio
-    #   lancedb
     #   matplotlib
     #   pandas
     #   scipy
@@ -198,8 +169,6 @@ openai==3.74.0
 packaging==26.4
     # via
     #   -c requirements.txt
-    #   deprecation
-    #   lancedb
     #   matplotlib
     #   pytest
     #   virtualenv
@@ -211,7 +180,6 @@ pillow==13.0.0
     # via
     #   -c requirements.txt
     #   -r requirements.in
-    #   imageio
     #   matplotlib
 platformdirs==4.16.0
     # via virtualenv
@@ -226,15 +194,9 @@ propcache==0.5.4
     #   -c requirements.txt
     #   aiohttp
     #   yarl
-pyarrow==26.0.1
-    # via
-    #   -c requirements.txt
-    #   lancedb
 pydantic==2.14.4
     # via
     #   -c requirements.txt
-    #   lance-namespace-urllib3-client
-    #   lancedb
     #   openai
 pydantic-core==2.50.5
     # via
@@ -263,7 +225,6 @@ python-dateutil==4.0.0
     #   -c requirements.txt
     #   dateparser
     #   htmldate
-    #   lance-namespace-urllib3-client
     #   matplotlib
     #   pandas
 python-discovery==1.9.14
@@ -299,10 +260,6 @@ sniffio==1.3.1
     # via
     #   -c requirements.txt
     #   openai
-tqdm==4.70.2
-    # via
-    #   -c requirements.txt
-    #   lancedb
 trafilatura==2.4.0
     # via
     #   -c requirements.txt
@@ -319,7 +276,6 @@ typing-extensions==4.16.0
     #   aiosignal
     #   anyio
     #   httpx2
-    #   lance-namespace-urllib3-client
     #   openai
     #   pydantic
     #   pydantic-core
@@ -344,7 +300,6 @@ urllib3==2.8.1
     #   -c requirements.txt
     #   courlan
     #   htmldate
-    #   lance-namespace-urllib3-client
     #   trafilatura
 virtualenv==21.19.0
     # via pre-commit

@@ -33,8 +33,8 @@ from strofkabot.config import (
     ARTAN_QUOTES_PATH,
     DATABASE_FILE_LOCATION,
     GUILD_ID,
+    HISTORY_INDEX_PATH,
     NICKNAMES_FILE,
-    RAG_VECTOR_STORE_DIR,
 )
 from strofkabot.discord_db import Database
 from strofkabot.message_filter import MessageFilter
@@ -78,7 +78,6 @@ class LlumiBot(commands.Cog):
 
         if self.ai.usage:
             await self.ai.usage.initialize()
-            self.task_manager.on_ai_usage = self.ai.usage.add
 
         # Load all cogs
         entertainment_cog = EntertainmentCog(self.bot, self.db, self.artan_quotes, self.logger)
@@ -144,8 +143,7 @@ class LlumiBot(commands.Cog):
     async def update_db_task(self):
         try:
             await self.task_manager.update_db()
-            # Update RAG embeddings after DB update succeeds
-            if await self.task_manager.update_rag_embeddings() and self.ai.history:
+            if await self.task_manager.update_history_index() and self.ai.history:
                 self.ai.history.refresh()
         except Exception:
             self.logger.exception("Error during periodic database update.")
@@ -242,7 +240,7 @@ async def main():
 
     db = Database(DATABASE_FILE_LOCATION)
     user_stats = UserStats(db)
-    ai = build_ai(DATABASE_FILE_LOCATION, RAG_VECTOR_STORE_DIR, logger)
+    ai = build_ai(DATABASE_FILE_LOCATION, HISTORY_INDEX_PATH, logger)
 
     loop = asyncio.get_running_loop()
     runner = asyncio.current_task()

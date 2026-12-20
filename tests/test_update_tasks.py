@@ -830,12 +830,11 @@ class AsyncIterator:
         return item
 
 
-class TestUpdateRagEmbeddings:
-    """Tests for update_rag_embeddings method."""
+class TestUpdateHistoryIndex:
+    """Tests for update_history_index method."""
 
     @pytest.fixture
     def manager(self):
-        """Create a BackgroundTaskManager with mocked dependencies."""
         bot = MagicMock()
         db = MagicMock()
         user_stats = MagicMock()
@@ -843,162 +842,37 @@ class TestUpdateRagEmbeddings:
         logger = logging.getLogger("test")
 
         with patch("strofkabot.tasks.update_tasks.ImageProcessor"):
-            manager = BackgroundTaskManager(bot, db, user_stats, message_filter, logger)
-
-        return manager
+            return BackgroundTaskManager(bot, db, user_stats, message_filter, logger)
 
     @pytest.mark.asyncio
-    async def test_update_rag_skips_without_api_key(self, manager):
-        """Should skip RAG update when OPENROUTER_API_KEY is not set."""
-        with patch.dict("os.environ", {}, clear=True):
-            with patch("strofkabot.tasks.update_tasks.os.getenv", return_value=None):
-                # Should not raise, just skip
-                await manager.update_rag_embeddings()
-
-        # No ingestion should have happened (we'd see an error if it tried)
+    async def test_skips_when_db_missing(self, manager, tmp_path):
+        missing = tmp_path / "missing.sqlite3"
+        with patch("strofkabot.tasks.update_tasks.DATABASE_FILE_LOCATION", missing):
+            assert await manager.update_history_index() == 0
 
     @pytest.mark.asyncio
-    async def test_update_rag_skips_without_vector_store(self, manager, tmp_path):
-        """Should skip RAG update when vector store directory doesn't exist."""
-        non_existent_dir = tmp_path / "nonexistent"
-
-        with patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"}):
-            with patch("strofkabot.tasks.update_tasks.os.getenv", return_value="test-key"):
-                with patch("strofkabot.tasks.update_tasks.RAG_VECTOR_STORE_DIR", non_existent_dir):
-                    # Should not raise, just skip
-                    await manager.update_rag_embeddings()
-
-    @pytest.mark.asyncio
-    async def test_update_rag_loads_progress_file(self, manager, tmp_path):
-        """Should load last timestamp from incremental_progress.json."""
-        vector_store_dir = tmp_path / "vector_store"
-        vector_store_dir.mkdir()
-
-        # Create progress file with a timestamp
-        progress_file = vector_store_dir / "incremental_progress.json"
-        saved_timestamp = datetime.datetime(2025, 1, 10, 12, 0, 0, tzinfo=datetime.UTC)
-        progress_file.write_text(json.dumps({"last_timestamp": saved_timestamp.isoformat()}))
-
-        mock_pipeline = MagicMock()
-        mock_pipeline.ingest_since = AsyncMock(return_value=(5, saved_timestamp))
-
-        with patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"}):
-            with patch("strofkabot.tasks.update_tasks.os.getenv", return_value="test-key"):
-                with patch("strofkabot.tasks.update_tasks.RAG_VECTOR_STORE_DIR", vector_store_dir):
-                    with patch(
-                        "strofkabot.rag.ingestion.IngestionPipeline",
-                        return_value=mock_pipeline,
-                    ):
-                        await manager.update_rag_embeddings()
-
-        # Should have called ingest_since with the loaded timestamp
-        mock_pipeline.ingest_since.assert_called_once()
-        call_args = mock_pipeline.ingest_since.call_args[0]
-        assert call_args[0] == saved_timestamp
+    async def test_calls_update_index_and_returns_count(self, manager, tmp_path):
+        db_file = tmp_path / "db.sqlite3"
+        db_file.write_bytes(b"")
+        index_file = tmp_path / "history_search.sqlite3"
+        with (
+            patch("strofkabot.tasks.update_tasks.DATABASE_FILE_LOCATION", db_file),
+            patch("strofkabot.tasks.update_tasks.HISTORY_INDEX_PATH", index_file),
+            patch(
+                "strofkabot.assistant.history.update_index",
+                return_value=(7, "2026-12-18T12:00:00+00:00"),
+            ) as mock_update,
+        ):
+            added = await manager.update_history_index()
+        assert added == 7
+        mock_update.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_update_rag_saves_progress_on_success(self, manager, tmp_path):
-        """Should save new timestamp to progress file after successful ingestion."""
-        vector_store_dir = tmp_path / "vector_store"
-        vector_store_dir.mkdir()
-
-        new_timestamp = datetime.datetime(2025, 1, 15, 14, 30, 0, tzinfo=datetime.UTC)
-        mock_pipeline = MagicMock()
-        mock_pipeline.ingest_since = AsyncMock(return_value=(10, new_timestamp))
-        mock_pipeline.vector_store.maintain.return_value = {"created": [], "optimized": True}
-
-        with patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"}):
-            with patch("strofkabot.tasks.update_tasks.os.getenv", return_value="test-key"):
-                with patch("strofkabot.tasks.update_tasks.RAG_VECTOR_STORE_DIR", vector_store_dir):
-                    with patch(
-                        "strofkabot.rag.ingestion.IngestionPipeline",
-                        return_value=mock_pipeline,
-                    ):
-                        added = await manager.update_rag_embeddings()
-
-        # New rows are folded into the search indexes, and the count is reported
-        assert added == 10
-        mock_pipeline.vector_store.maintain.assert_called_once()
-        assert "settle" in mock_pipeline.ingest_since.call_args.kwargs
-
-        # Check progress file was written
-        progress_file = vector_store_dir / "incremental_progress.json"
-        assert progress_file.exists()
-
-        saved_data = json.loads(progress_file.read_text())
-        assert saved_data["last_timestamp"] == new_timestamp.isoformat()
-
-    @pytest.mark.asyncio
-    async def test_update_rag_defaults_to_7_days(self, manager, tmp_path):
-        """Should use 7 days ago when no progress file exists."""
-        vector_store_dir = tmp_path / "vector_store"
-        vector_store_dir.mkdir()
-
-        mock_pipeline = MagicMock()
-        mock_pipeline.ingest_since = AsyncMock(return_value=(0, None))
-
-        with patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"}):
-            with patch("strofkabot.tasks.update_tasks.os.getenv", return_value="test-key"):
-                with patch("strofkabot.tasks.update_tasks.RAG_VECTOR_STORE_DIR", vector_store_dir):
-                    with patch(
-                        "strofkabot.rag.ingestion.IngestionPipeline",
-                        return_value=mock_pipeline,
-                    ):
-                        await manager.update_rag_embeddings()
-
-        # Should have called ingest_since with approximately 7 days ago
-        mock_pipeline.ingest_since.assert_called_once()
-        call_args = mock_pipeline.ingest_since.call_args[0]
-        timestamp_arg = call_args[0]
-
-        now = datetime.datetime.now(datetime.UTC)
-        seven_days_ago = now - datetime.timedelta(days=7)
-
-        # Allow 1 minute tolerance for test execution time
-        assert abs((timestamp_arg - seven_days_ago).total_seconds()) < 60
-
-    @pytest.mark.asyncio
-    async def test_update_rag_handles_errors_gracefully(self, manager, tmp_path):
-        """Should log error but not crash when ingestion fails."""
-        vector_store_dir = tmp_path / "vector_store"
-        vector_store_dir.mkdir()
-
-        mock_pipeline = MagicMock()
-        mock_pipeline.ingest_since = AsyncMock(side_effect=RuntimeError("Embedding API failed"))
-
-        with patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"}):
-            with patch("strofkabot.tasks.update_tasks.os.getenv", return_value="test-key"):
-                with patch("strofkabot.tasks.update_tasks.RAG_VECTOR_STORE_DIR", vector_store_dir):
-                    with patch(
-                        "strofkabot.rag.ingestion.IngestionPipeline",
-                        return_value=mock_pipeline,
-                    ):
-                        # Should not raise
-                        await manager.update_rag_embeddings()
-
-        # Progress file should not be created on failure
-        progress_file = vector_store_dir / "incremental_progress.json"
-        assert not progress_file.exists()
-
-    @pytest.mark.asyncio
-    async def test_update_rag_no_new_messages(self, manager, tmp_path):
-        """Should handle case when no new messages are found."""
-        vector_store_dir = tmp_path / "vector_store"
-        vector_store_dir.mkdir()
-
-        mock_pipeline = MagicMock()
-        mock_pipeline.ingest_since = AsyncMock(return_value=(0, None))
-
-        with patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"}):
-            with patch("strofkabot.tasks.update_tasks.os.getenv", return_value="test-key"):
-                with patch("strofkabot.tasks.update_tasks.RAG_VECTOR_STORE_DIR", vector_store_dir):
-                    with patch(
-                        "strofkabot.rag.ingestion.IngestionPipeline",
-                        return_value=mock_pipeline,
-                    ):
-                        # Should not raise
-                        await manager.update_rag_embeddings()
-
-        # Progress file should not be updated when no messages processed
-        progress_file = vector_store_dir / "incremental_progress.json"
-        assert not progress_file.exists()
+    async def test_handles_errors_gracefully(self, manager, tmp_path):
+        db_file = tmp_path / "db.sqlite3"
+        db_file.write_bytes(b"")
+        with (
+            patch("strofkabot.tasks.update_tasks.DATABASE_FILE_LOCATION", db_file),
+            patch("strofkabot.assistant.history.update_index", side_effect=RuntimeError("boom")),
+        ):
+            assert await manager.update_history_index() == 0

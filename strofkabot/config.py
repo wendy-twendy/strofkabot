@@ -62,20 +62,11 @@ QUESTION_MAX_CHARS = 20000
 ALERT_CHANNEL_NAME = "strofka-bot"
 
 # ---------------------------------------------------------------------------
-# Server-history search (strofkabot/rag/)
+# Server-history search (SQLite FTS5 in strofkabot/assistant/history.py)
 # ---------------------------------------------------------------------------
-RAG_VECTOR_STORE_DIR = Path(__file__).parent.parent / "data" / "vector_store"
-RAG_EMBEDDING_MODEL = "google/gemini-embedding-001"
+HISTORY_INDEX_PATH = Path(__file__).parent.parent / "data" / "history_search.sqlite3"
 HISTORY_SEARCH_K = 8  # conversations returned to the model per search
 # Long conversations are trimmed to their best part: the top 3 results get this many
 # characters, the rest half; read_conversation shows the whole piece.
 HISTORY_SNIPPET_CHARS = 1200
-# "text": word search, and the model retries with other words itself. "hybrid" adds
-# meaning (embedding) search at half weight. In the 2026-12-18 search check, with the
-# model doing its own retries, text found the right conversation for 78% of questions
-# in 8 s on average, hybrid for 72% in 12.6 s. New history still gets embeddings, so
-# LLUMI_HISTORY_SEARCH=hybrid in .env switches back with a restart.
-HISTORY_SEARCH_MODE = os.getenv("LLUMI_HISTORY_SEARCH") or "text"
-HISTORY_INDEX_INTERVAL_MINUTES = 60
 HISTORY_INDEX_SETTLE_MINUTES = 60  # conversations younger than this wait for the next run
-VECTOR_INDEX_TYPE = "IVF_PQ"

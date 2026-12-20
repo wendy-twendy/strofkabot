@@ -12,4 +12,3 @@ adjustText
 dateparser
 openai>=2.0.0
 trafilatura
-lancedb>=0.42.0

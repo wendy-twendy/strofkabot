@@ -20,9 +20,9 @@ from strofkabot.assistant.core import (
     clean_reply,
     error_kind,
 )
+from strofkabot.assistant.history import Highlight, HistoryHit, fold
 from strofkabot.assistant.members import Member, MemberDirectory
 from strofkabot.assistant.tools import ToolRunner, conversation_lines, focus_lines, format_hits
-from strofkabot.rag.search import HistoryHit, fold
 from tests.test_assistant.fakes import NOW, completion, fake_client, tool_call
 
 ANA_ID, BEN_ID, BENNI_ID = 111111111111111111, 222222222222222222, 333333333333333333
@@ -72,11 +72,13 @@ def status_error(cls, status, message=None):
 
 
 class FakeHistory:
-    def __init__(self, hits=None, neighbour_hits=(None, None)):
+    def __init__(self, hits=None, neighbour_hits=(None, None), highlight_items=None):
         self.hits = hits or []
         self.calls = []
         self.kwargs = []
         self.neighbour_hits = neighbour_hits
+        self.highlight_items = highlight_items or []
+        self.highlight_calls = []
 
     def match_channels(self, wanted):
         return [c for c in ("general", "politikë") if fold(wanted) in fold(c)]
@@ -84,10 +86,14 @@ class FakeHistory:
     def neighbours(self, hit):
         return self.neighbour_hits
 
-    async def search(self, queries, filters=None, k=8, request_id=None, **kw):
+    async def search(self, queries, filters=None, k=8, **kw):
         self.calls.append((queries, filters))
         self.kwargs.append(kw)
         return self.hits
+
+    async def highlights(self, **kw):
+        self.highlight_calls.append(kw)
+        return self.highlight_items
 
 
 def hit(
@@ -300,25 +306,19 @@ async def test_history_nothing_found_and_unavailable():
     assert "not available" in out
 
 
-async def test_history_search_mode_is_text_unless_configured():
-    class ModeHistory(FakeHistory):
-        async def search(self, queries, filters=None, k=8, request_id=None, **kw):
-            self.modes = [*getattr(self, "modes", []), kw.get("mode")]
-            return [hit()]
-
-    history = ModeHistory()
-    await runner(history).run("server_history", '{"queries": ["byrek"]}')
-    assert history.modes == ["text"]
-
-    loop_call = completion(
-        None, [tool_call("t", "server_history", {"queries": ["byrek"]})], finish="tool_calls"
+async def test_server_highlights_resolves_member_and_formats():
+    h = Highlight(
+        message_id=10,
+        author_id=ANA_ID,
+        content=f"hello <@{BEN_ID}> legendary quote",
+        timestamp="2021-06-15 11:31:50+00:00",
+        reaction_count=42,
     )
-    client, _ = fake_client([loop_call, completion("ok")])
-    history = ModeHistory()
-    await assistant(client, [], history=history, history_mode="hybrid").answer(
-        ctx(), MEMBERS, request_id="rm"
-    )
-    assert history.modes == ["hybrid"]
+    history = FakeHistory(highlight_items=[h])
+    out = await runner(history).run("server_highlights", '{"person": "Anës", "year": 2021}')
+    assert history.highlight_calls[0]["person_ids"] == [ANA_ID]
+    assert history.highlight_calls[0]["year"] == 2021
+    assert "[2021-06-15 · 42 reacts] Ana: hello @Ben legendary quote" in out
 
 
 async def test_bad_tool_calls_return_errors_not_exceptions():

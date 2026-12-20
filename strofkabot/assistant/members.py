@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from strofkabot.rag.search import fold
+from strofkabot.assistant.history import fold
 
 MENTION_RE = re.compile(r"<@!?(\d{15,21})>")
 CHANNEL_RE = re.compile(r"<#(\d{15,21})>")

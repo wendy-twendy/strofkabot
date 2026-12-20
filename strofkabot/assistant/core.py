@@ -15,11 +15,11 @@ import openai
 from openai import AsyncOpenAI
 
 from strofkabot.assistant.context import AskContext
+from strofkabot.assistant.history import HistorySearch
 from strofkabot.assistant.members import MemberDirectory
 from strofkabot.assistant.prompt import render_user_content, system_prompt
 from strofkabot.assistant.tools import ToolRunner, tool_specs
 from strofkabot.assistant.usage import CallRecord, usage_fields
-from strofkabot.rag.search import HistorySearch
 
 logger = logging.getLogger(__name__)
 
@@ -249,7 +249,6 @@ class Assistant:
         web_engine: str = "native",
         web_max_uses: int = 3,
         history_k: int = 8,
-        history_mode: str = "text",
         snippet_chars: int = 1800,
     ):
         self.client = client
@@ -265,7 +264,6 @@ class Assistant:
         self.web_engine = web_engine
         self.web_max_uses = web_max_uses
         self.history_k = history_k
-        self.history_mode = history_mode
         self.snippet_chars = snippet_chars
 
     def _record(self, record: CallRecord) -> None:
@@ -292,7 +290,6 @@ class Assistant:
             on_usage=self._record,
             request_id=request_id,
             history_k=self.history_k,
-            history_mode=self.history_mode,
             snippet_chars=self.snippet_chars,
             web_engine=self.web_engine,
             timeout=self.tool_timeout,

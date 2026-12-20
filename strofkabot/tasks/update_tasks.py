@@ -4,7 +4,6 @@ import asyncio
 import datetime
 import json
 import logging
-import os
 import re
 
 import discord
@@ -12,12 +11,11 @@ import discord
 from strofkabot.config import (
     ATTACHMENTS_DIR,
     DATABASE_FILE_LOCATION,
+    HISTORY_INDEX_PATH,
     HISTORY_INDEX_SETTLE_MINUTES,
     NICKNAMES_FILE,
     PREDICTIONS_CHANNEL_ID,
-    RAG_VECTOR_STORE_DIR,
     REACT_COUNT_THRESHOLD,
-    VECTOR_INDEX_TYPE,
 )
 from strofkabot.discord_db import Attachment, Database, HistoryMessage, Message
 from strofkabot.image_processor import ImageProcessor
@@ -45,8 +43,6 @@ class BackgroundTaskManager:
         self.message_filter = message_filter
         self.logger = logger
         self.guild: discord.Guild | None = None
-        # Set by LlumiBot: records the cost of embedding calls made while indexing.
-        self.on_ai_usage = None
         # Listing every channel's archived threads at once tripped Discord's edge
         # rate limit (HTTP 429 without a code); list a couple of parents at a time.
         self._thread_listing = asyncio.Semaphore(2)
@@ -473,60 +469,26 @@ class BackgroundTaskManager:
         await message.add_reaction("👎")
         return True
 
-    async def update_rag_embeddings(self) -> int:
-        """Add messages saved since the last run to the history search index.
-
-        Conversations from the last HISTORY_INDEX_SETTLE_MINUTES are left for the
-        next run so a live conversation isn't split. After adding, the search indexes
-        are updated and small files compacted. Returns the number of chunks added.
-        """
-        if not os.getenv("OPENROUTER_API_KEY"):
-            self.logger.debug("OPENROUTER_API_KEY not set, skipping history indexing")
+    async def update_history_index(self) -> int:
+        """Add settled messages since the last run to the SQLite FTS5 history index."""
+        if not DATABASE_FILE_LOCATION.exists():
+            self.logger.debug("Database not found yet, skipping history indexing")
             return 0
-        if not RAG_VECTOR_STORE_DIR.exists():
-            self.logger.debug("History index not built yet, skipping history indexing")
-            return 0
-
-        progress_file = RAG_VECTOR_STORE_DIR / "incremental_progress.json"
-        last_timestamp = None
-        if progress_file.exists():
-            try:
-                data = json.loads(progress_file.read_text())
-                last_timestamp = datetime.datetime.fromisoformat(data["last_timestamp"])
-            except Exception as e:
-                self.logger.warning(f"Failed to load history-index progress: {e}")
-        if last_timestamp is None:
-            last_timestamp = datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=7)
-            self.logger.info(
-                f"No history-index progress, starting from {last_timestamp.isoformat()}"
-            )
-
         try:
-            from strofkabot.rag.embeddings import OpenRouterEmbeddingClient
-            from strofkabot.rag.ingestion import IngestionPipeline
+            from strofkabot.assistant.history import update_index
 
-            pipeline = IngestionPipeline(
-                db_path=DATABASE_FILE_LOCATION,
-                vector_store_dir=RAG_VECTOR_STORE_DIR,
-                nicknames=load_nicknames(NICKNAMES_FILE),
-                embedding_client=OpenRouterEmbeddingClient(on_usage=self.on_ai_usage),
+            chunks_added, latest_timestamp = await asyncio.to_thread(
+                update_index,
+                DATABASE_FILE_LOCATION,
+                HISTORY_INDEX_PATH,
+                load_nicknames(NICKNAMES_FILE),
+                settle_minutes=HISTORY_INDEX_SETTLE_MINUTES,
             )
-            chunks_added, latest_timestamp = await pipeline.ingest_since(
-                last_timestamp,
-                settle=datetime.timedelta(minutes=HISTORY_INDEX_SETTLE_MINUTES),
-            )
-            if chunks_added:
-                result = await asyncio.to_thread(
-                    pipeline.vector_store.maintain, vector_index_type=VECTOR_INDEX_TYPE
-                )
-                self.logger.info(f"History index maintenance: {result}")
             if latest_timestamp:
-                progress_file.write_text(
-                    json.dumps({"last_timestamp": latest_timestamp.isoformat()})
-                )
                 self.logger.info(
-                    f"History index updated: {chunks_added} chunks added, "
-                    f"up to {latest_timestamp.isoformat()}"
+                    "History index updated: %d chunks added, up to %s",
+                    chunks_added,
+                    latest_timestamp,
                 )
             else:
                 self.logger.info("History index: nothing new to add")
