@@ -17,9 +17,8 @@ import pytest
 from discord.ext import commands
 
 from strofkabot.artan_quotes import ArtanQuotes
-from strofkabot.discord_db import Database, Message
+from strofkabot.db import Database, Message
 from strofkabot.llumi import LlumiBot
-from strofkabot.user_stats import UserStats
 
 # ============================================================================
 # Real Database Fixtures (not mocked)
@@ -42,11 +41,9 @@ async def real_database(tmp_path: Path) -> AsyncGenerator[Database, None]:
 
 
 @pytest.fixture
-async def real_user_stats(real_database: Database, integration_logger: logging.Logger) -> UserStats:
-    """
-    Fixture providing a UserStats instance backed by a real database.
-    """
-    return UserStats(real_database, logger=integration_logger)
+async def real_user_stats(real_database: Database) -> Database:
+    """Alias for real_database (stats methods now live directly on Database)."""
+    return real_database
 
 
 @pytest.fixture
@@ -108,7 +105,7 @@ def message_factory(real_database: Database):
 
 
 @pytest.fixture
-def user_stats_factory(real_user_stats: UserStats):
+def user_stats_factory(real_user_stats: Database):
     """
     Factory fixture for creating user statistics data.
 
@@ -126,7 +123,7 @@ def user_stats_factory(real_user_stats: UserStats):
         total_reactions: int = 50,
     ):
         """Create user mapping and stats entries."""
-        await real_user_stats.update_user_mapping(author_id, display_name)
+        await real_user_stats.upsert_user_mapping(author_id, display_name)
         # Create stats by simulating messages
         for _ in range(message_count):
             timestamp = datetime.datetime(year, month, 15, 10, 30, 0)
@@ -138,7 +135,7 @@ def user_stats_factory(real_user_stats: UserStats):
 
 
 @pytest.fixture
-def reaction_factory(real_user_stats: UserStats):
+def reaction_factory(real_user_stats: Database):
     """
     Factory fixture for creating reaction relationship data.
 
@@ -170,7 +167,7 @@ def reaction_factory(real_user_stats: UserStats):
 @pytest.fixture
 async def bot_with_real_db(
     real_database: Database,
-    real_user_stats: UserStats,
+    real_user_stats: Database,
     tmp_path: Path,
     integration_logger: logging.Logger,
 ):
@@ -196,7 +193,7 @@ async def bot_with_real_db(
     quotes_file.write_text('- "Integration test quote 1"\n- "Integration test quote 2"\n')
     artan_quotes = ArtanQuotes(quotes_file)
 
-    cog = LlumiBot(bot, real_database, real_user_stats, artan_quotes, None, integration_logger)
+    cog = LlumiBot(bot, real_database, artan_quotes, None, integration_logger)
     await bot.add_cog(cog)
 
     dpytest.configure(bot)

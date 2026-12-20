@@ -36,10 +36,9 @@ from strofkabot.config import (
     HISTORY_INDEX_PATH,
     NICKNAMES_FILE,
 )
-from strofkabot.discord_db import Database
+from strofkabot.db import Database
 from strofkabot.message_filter import MessageFilter
 from strofkabot.tasks import BackgroundTaskManager
-from strofkabot.user_stats import UserStats
 from strofkabot.utils import load_nicknames
 
 load_dotenv()
@@ -52,21 +51,19 @@ class LlumiBot(commands.Cog):
         self,
         bot: commands.Bot,
         db: Database,
-        user_stats: UserStats,
         artan_quotes: ArtanQuotes | None,
         ai: AIParts | None,
         logger: logging.Logger,
     ):
         self.bot = bot
         self.db = db
-        self.user_stats = user_stats
         self.artan_quotes = artan_quotes
         self.ai = ai or AIParts(assistant=None, usage=None, history=None)
         self.logger = logger
         self.guild = None
 
         self.task_manager = BackgroundTaskManager(
-            bot=bot, db=db, user_stats=user_stats, message_filter=MessageFilter(), logger=logger
+            bot=bot, db=db, message_filter=MessageFilter(), logger=logger
         )
 
         # Store references to cogs that need guild updates
@@ -83,18 +80,13 @@ class LlumiBot(commands.Cog):
         entertainment_cog = EntertainmentCog(self.bot, self.db, self.artan_quotes, self.logger)
         await self.bot.add_cog(entertainment_cog)
 
-        user_stats_cog = UserStatsCog(
-            self.bot,
-            self.user_stats,
-            self.db,
-            self.logger,
-        )
+        user_stats_cog = UserStatsCog(self.bot, self.db, self.logger)
         await self.bot.add_cog(user_stats_cog)
 
-        self._economics_cog = EconomicsCog(self.bot, self.user_stats, None, self.logger)
+        self._economics_cog = EconomicsCog(self.bot, self.db, None, self.logger)
         await self.bot.add_cog(self._economics_cog)
 
-        self._network_cog = NetworkCog(self.bot, self.db, self.user_stats, None, self.logger)
+        self._network_cog = NetworkCog(self.bot, self.db, None, self.logger)
         await self.bot.add_cog(self._network_cog)
 
         ai_cog = AICog(
@@ -239,7 +231,6 @@ async def main():
     )
 
     db = Database(DATABASE_FILE_LOCATION)
-    user_stats = UserStats(db)
     ai = build_ai(DATABASE_FILE_LOCATION, HISTORY_INDEX_PATH, logger)
 
     loop = asyncio.get_running_loop()
@@ -274,7 +265,7 @@ async def main():
             logger.error(f"Error during the initialization of Artan quotes: {error}")
             artan_quotes = None
 
-        await bot.add_cog(LlumiBot(bot, db, user_stats, artan_quotes, ai, logger))
+        await bot.add_cog(LlumiBot(bot, db, artan_quotes, ai, logger))
 
         await login_with_retry(bot, token, logger)
         await bot.connect()

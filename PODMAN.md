@@ -88,8 +88,8 @@ host maintenance. Deployments never change journal settings.
 
 The host needs Python 3 with SQLite, Git and tar. Each uncompressed archive
 in `~/backups/` includes a checked SQLite online snapshot, a Git bundle of all
-refs and the rest of `data/`, excluding live database files, `vector_store/bm25_index`
-and `vector_store/nonexistent.pkl`. Plain tar avoids spending CPU on JPEGs.
+refs and the rest of `data/`, excluding live database files (including the
+rebuilt-on-startup `history_search.sqlite3*`). Plain tar avoids spending CPU on JPEGs.
 Only SQLite has snapshot consistency. Other files can change during archiving.
 Back up `.env` separately in a secure location.
 

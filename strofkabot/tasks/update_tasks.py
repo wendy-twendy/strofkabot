@@ -17,10 +17,9 @@ from strofkabot.config import (
     PREDICTIONS_CHANNEL_ID,
     REACT_COUNT_THRESHOLD,
 )
-from strofkabot.discord_db import Attachment, Database, HistoryMessage, Message
+from strofkabot.db import Attachment, Database, HistoryMessage, Message
 from strofkabot.image_processor import ImageProcessor
 from strofkabot.message_filter import MessageFilter
-from strofkabot.user_stats import UserStats
 from strofkabot.utils import get_reply_info
 from strofkabot.utils.nickname_loader import load_nicknames
 
@@ -32,14 +31,12 @@ class BackgroundTaskManager:
         self,
         bot: discord.ext.commands.Bot,
         db: Database,
-        user_stats: UserStats,
         message_filter: MessageFilter,
         logger: logging.Logger,
         image_processor: ImageProcessor | None = None,
     ):
         self.bot = bot
         self.db = db
-        self.user_stats = user_stats
         self.message_filter = message_filter
         self.logger = logger
         self.guild: discord.Guild | None = None
@@ -194,9 +191,9 @@ class BackgroundTaskManager:
                 if attachments_to_insert:
                     await self.db.add_attachments(attachments_to_insert)
                 if stats_to_update:
-                    await self.user_stats.batch_update_stats(stats_to_update)
+                    await self.db.batch_update_stats(stats_to_update)
                 if reactions_to_update:
-                    await self.user_stats.batch_update_reaction_stats(reactions_to_update)
+                    await self.db.batch_update_reaction_stats(reactions_to_update)
                 if replies_to_update:
                     await self.db.batch_upsert_reply_stats(replies_to_update)
                 await self.db.update_scrape_progress(channel.id, newest.id)
@@ -437,7 +434,7 @@ class BackgroundTaskManager:
 
     async def _post_prediction(self, prediction) -> bool:
         """Post a prediction to the predictions channel with voting reactions."""
-        from strofkabot.discord_db import Prediction
+        from strofkabot.db import Prediction
 
         if not isinstance(prediction, Prediction):
             raise TypeError("Expected Prediction object")

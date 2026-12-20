@@ -25,7 +25,7 @@ from strofkabot.config import (
     QUESTION_MAX_CHARS,
     REPLY_CHAIN_DEPTH,
 )
-from strofkabot.discord_db import Database
+from strofkabot.db import Database
 from strofkabot.utils import parse_prediction_date, split_response
 
 MAX_CHANNEL_LOCKS = 100

@@ -134,7 +134,7 @@ class TestReactionCollectionFlow:
         """Test collecting reaction relationships simulating message processing."""
         # Set up user mappings and stats required for network query
         for user_id in [111, 222, 333]:
-            await real_user_stats.update_user_mapping(user_id, f"User{user_id}")
+            await real_user_stats.upsert_user_mapping(user_id, f"User{user_id}")
             await real_user_stats.batch_update_stats([(user_id, 1, datetime.datetime(2024, 1, 10))])
 
         # Simulate collecting reactions from messages
@@ -166,7 +166,7 @@ class TestReactionCollectionFlow:
         """Test that reactions from multiple channels aggregate correctly."""
         # Set up user mappings and stats
         for user_id in [111, 222]:
-            await real_user_stats.update_user_mapping(user_id, f"User{user_id}")
+            await real_user_stats.upsert_user_mapping(user_id, f"User{user_id}")
             await real_user_stats.batch_update_stats([(user_id, 1, datetime.datetime(2024, 1, 10))])
 
         # Reactions collected from different channels
@@ -293,7 +293,7 @@ class TestUsernameUpdateFlow:
     async def test_username_update_flow(self, real_user_stats, real_database):
         """Test username update during background task."""
         # Initial mapping
-        await real_user_stats.update_user_mapping(111, "OldName")
+        await real_user_stats.upsert_user_mapping(111, "OldName")
 
         # Verify initial
         async with real_database.conn.execute(
@@ -303,7 +303,7 @@ class TestUsernameUpdateFlow:
             assert row[0] == "OldName"
 
         # User changes display name
-        await real_user_stats.update_user_mapping(111, "NewDisplayName")
+        await real_user_stats.upsert_user_mapping(111, "NewDisplayName")
 
         # Verify update
         async with real_database.conn.execute(
@@ -317,7 +317,7 @@ class TestUsernameUpdateFlow:
         users = [(100 + i, f"User{i}") for i in range(50)]
 
         for author_id, username in users:
-            await real_user_stats.update_user_mapping(author_id, username)
+            await real_user_stats.upsert_user_mapping(author_id, username)
 
         # Verify all stored
         async with real_database.conn.execute("SELECT COUNT(*) FROM user_mapping") as cursor:

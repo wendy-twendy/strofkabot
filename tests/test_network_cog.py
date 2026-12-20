@@ -15,15 +15,13 @@ class TestNetworkCogInit:
         """Test that all dependencies are stored correctly."""
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         guild = MagicMock()
         logger = logging.getLogger("test")
 
-        cog = NetworkCog(bot, db, user_stats, guild, logger)
+        cog = NetworkCog(bot, db, guild, logger)
 
         assert cog.bot is bot
         assert cog.db is db
-        assert cog.user_stats is user_stats
         assert cog.guild is guild
         assert cog.logger is logger
 
@@ -31,10 +29,9 @@ class TestNetworkCogInit:
         """Test that set_guild updates the guild."""
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         logger = logging.getLogger("test")
 
-        cog = NetworkCog(bot, db, user_stats, None, logger)
+        cog = NetworkCog(bot, db, None, logger)
         assert cog.guild is None
 
         new_guild = MagicMock()
@@ -49,10 +46,9 @@ class TestShowRiektGraph:
     def cog(self):
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         guild = MagicMock()
         logger = logging.getLogger("test")
-        return NetworkCog(bot, db, user_stats, guild, logger)
+        return NetworkCog(bot, db, guild, logger)
 
     @pytest.fixture
     def mock_ctx(self):
@@ -72,7 +68,7 @@ class TestShowRiektGraph:
 
     async def test_handles_no_reaction_data(self, cog, mock_ctx):
         """Test handling when no reaction data is available."""
-        cog.user_stats.get_reaction_network_rolling = AsyncMock(return_value=[])
+        cog.db.get_reaction_network_rolling = AsyncMock(return_value=[])
 
         with patch("strofkabot.cogs.network.get_rolling_start_month", return_value=(2024, 1)):
             await cog.show_riekt_graph.callback(cog, mock_ctx, months=3)
@@ -81,7 +77,7 @@ class TestShowRiektGraph:
 
     async def test_handles_no_affinities(self, cog, mock_ctx):
         """Test handling when no affinities can be computed."""
-        cog.user_stats.get_reaction_network_rolling = AsyncMock(return_value=[("A", "B", 1)])
+        cog.db.get_reaction_network_rolling = AsyncMock(return_value=[("A", "B", 1)])
 
         with (
             patch("strofkabot.cogs.network.get_rolling_start_month", return_value=(2024, 1)),
@@ -94,9 +90,7 @@ class TestShowRiektGraph:
 
     async def test_handles_exception(self, cog, mock_ctx):
         """Test that exceptions are handled gracefully."""
-        cog.user_stats.get_reaction_network_rolling = AsyncMock(
-            side_effect=Exception("Database error")
-        )
+        cog.db.get_reaction_network_rolling = AsyncMock(side_effect=Exception("Database error"))
 
         with patch("strofkabot.cogs.network.get_rolling_start_month", return_value=(2024, 1)):
             await cog.show_riekt_graph.callback(cog, mock_ctx, months=3)
@@ -112,10 +106,9 @@ class TestShowConnections:
         bot = MagicMock()
         bot.wait_for = AsyncMock(side_effect=TimeoutError)
         db = MagicMock()
-        user_stats = MagicMock()
         guild = MagicMock()
         logger = logging.getLogger("test")
-        return NetworkCog(bot, db, user_stats, guild, logger)
+        return NetworkCog(bot, db, guild, logger)
 
     @pytest.fixture
     def mock_ctx(self):
@@ -137,7 +130,7 @@ class TestShowConnections:
 
     async def test_handles_no_reaction_data(self, cog, mock_ctx):
         """Test handling when no reaction data is available."""
-        cog.user_stats.get_reaction_network_for_month = AsyncMock(return_value=[])
+        cog.db.get_reaction_network_for_month = AsyncMock(return_value=[])
 
         await cog._send_connections(mock_ctx, month_offset=0)
 
@@ -145,7 +138,7 @@ class TestShowConnections:
 
     async def test_handles_no_affinities(self, cog, mock_ctx):
         """Test handling when no affinities can be computed."""
-        cog.user_stats.get_reaction_network_for_month = AsyncMock(
+        cog.db.get_reaction_network_for_month = AsyncMock(
             return_value=[{"giver_username": "A", "receiver_username": "B", "reaction_count": 1}]
         )
 
@@ -159,7 +152,7 @@ class TestShowConnections:
 
     async def test_handles_no_active_users(self, cog, mock_ctx):
         """Test handling when no users meet message threshold."""
-        cog.user_stats.get_reaction_network_for_month = AsyncMock(
+        cog.db.get_reaction_network_for_month = AsyncMock(
             return_value=[
                 {
                     "giver_username": "A",
@@ -181,9 +174,7 @@ class TestShowConnections:
 
     async def test_handles_exception(self, cog, mock_ctx):
         """Test that exceptions are handled gracefully."""
-        cog.user_stats.get_reaction_network_for_month = AsyncMock(
-            side_effect=Exception("Database error")
-        )
+        cog.db.get_reaction_network_for_month = AsyncMock(side_effect=Exception("Database error"))
 
         await cog._send_connections(mock_ctx, month_offset=0)
 
@@ -198,10 +189,9 @@ class TestShowClusters:
         bot = MagicMock()
         bot.wait_for = AsyncMock(side_effect=TimeoutError)
         db = MagicMock()
-        user_stats = MagicMock()
         guild = MagicMock()
         logger = logging.getLogger("test")
-        return NetworkCog(bot, db, user_stats, guild, logger)
+        return NetworkCog(bot, db, guild, logger)
 
     @pytest.fixture
     def mock_ctx(self):
@@ -221,7 +211,7 @@ class TestShowClusters:
 
     async def test_handles_no_reply_data(self, cog, mock_ctx):
         """Test handling when no reply data is available."""
-        cog.user_stats.get_reply_network_for_months = AsyncMock(return_value=[])
+        cog.db.get_reply_network_for_months = AsyncMock(return_value=[])
 
         await cog._send_clusters(mock_ctx, months=3, month_offset=0)
 
@@ -230,7 +220,7 @@ class TestShowClusters:
     async def test_handles_no_bidirectional_connections(self, cog, mock_ctx):
         """Test handling when no bidirectional connections exist."""
         # Only A->B, no B->A
-        cog.user_stats.get_reply_network_for_months = AsyncMock(return_value=[("A", "B", 10)])
+        cog.db.get_reply_network_for_months = AsyncMock(return_value=[("A", "B", 10)])
 
         await cog._send_clusters(mock_ctx, months=3, month_offset=0)
 
@@ -238,9 +228,7 @@ class TestShowClusters:
 
     async def test_handles_exception(self, cog, mock_ctx):
         """Test that exceptions are handled gracefully."""
-        cog.user_stats.get_reply_network_for_months = AsyncMock(
-            side_effect=Exception("Database error")
-        )
+        cog.db.get_reply_network_for_months = AsyncMock(side_effect=Exception("Database error"))
 
         await cog._send_clusters(mock_ctx, months=3, month_offset=0)
 
@@ -255,11 +243,10 @@ class TestShowEchoChamber:
         bot = MagicMock()
         db = MagicMock()
         db.get_username_by_id = AsyncMock(return_value=None)
-        user_stats = MagicMock()
         guild = MagicMock()
         guild.get_member = MagicMock(return_value=None)
         logger = logging.getLogger("test")
-        return NetworkCog(bot, db, user_stats, guild, logger)
+        return NetworkCog(bot, db, guild, logger)
 
     @pytest.fixture
     def mock_ctx(self):
@@ -272,9 +259,7 @@ class TestShowEchoChamber:
 
     async def test_uses_author_when_no_member_specified(self, cog, mock_ctx):
         """Test that author is used when no member is specified."""
-        cog.user_stats.get_echo_chamber_data = AsyncMock(
-            return_value={"outgoing": [], "incoming": []}
-        )
+        cog.db.get_echo_chamber_data = AsyncMock(return_value={"outgoing": [], "incoming": []})
 
         await cog.show_echo_chamber.callback(cog, mock_ctx, member=None)
 
@@ -287,9 +272,7 @@ class TestShowEchoChamber:
         target_member.id = 67890
         target_member.display_name = "TargetUser"
 
-        cog.user_stats.get_echo_chamber_data = AsyncMock(
-            return_value={"outgoing": [], "incoming": []}
-        )
+        cog.db.get_echo_chamber_data = AsyncMock(return_value={"outgoing": [], "incoming": []})
 
         await cog.show_echo_chamber.callback(cog, mock_ctx, member=target_member)
 
@@ -297,9 +280,7 @@ class TestShowEchoChamber:
 
     async def test_handles_no_data(self, cog, mock_ctx):
         """Test handling when no echo chamber data is available."""
-        cog.user_stats.get_echo_chamber_data = AsyncMock(
-            return_value={"outgoing": [], "incoming": []}
-        )
+        cog.db.get_echo_chamber_data = AsyncMock(return_value={"outgoing": [], "incoming": []})
 
         await cog.show_echo_chamber.callback(cog, mock_ctx, member=None)
 
@@ -317,7 +298,7 @@ class TestShowEchoChamber:
             side_effect=lambda uid: {111: member1, 222: member2}.get(uid)
         )
 
-        cog.user_stats.get_echo_chamber_data = AsyncMock(
+        cog.db.get_echo_chamber_data = AsyncMock(
             return_value={
                 "outgoing": [(111, 10), (222, 5)],
                 "incoming": [(111, 8), (222, 4)],
@@ -334,7 +315,7 @@ class TestShowEchoChamber:
 
     async def test_handles_exception(self, cog, mock_ctx):
         """Test that exceptions are handled gracefully."""
-        cog.user_stats.get_echo_chamber_data = AsyncMock(side_effect=Exception("Database error"))
+        cog.db.get_echo_chamber_data = AsyncMock(side_effect=Exception("Database error"))
 
         await cog.show_echo_chamber.callback(cog, mock_ctx, member=None)
 
@@ -348,7 +329,7 @@ class TestShowEchoChamber:
         cog.guild.get_member = MagicMock(return_value=None)
         cog.db.get_username_by_id = AsyncMock(return_value="DatabaseUser")
 
-        cog.user_stats.get_echo_chamber_data = AsyncMock(
+        cog.db.get_echo_chamber_data = AsyncMock(
             return_value={
                 "outgoing": [(111, 10)],
                 "incoming": [(222, 5)],

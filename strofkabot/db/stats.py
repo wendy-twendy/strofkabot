@@ -509,3 +509,133 @@ class StatsMixin:
             "outgoing": list(outgoing),
             "incoming": list(incoming),
         }
+
+    # --- High-level dict/typed accessors (formerly UserStats pass-through) ---
+
+    async def batch_update_stats(self, stats: list[tuple[int, int, datetime.datetime]]):
+        db_stats = [
+            (author_id, ts.year, ts.month, reaction_count)
+            for author_id, reaction_count, ts in stats
+        ]
+        await self.batch_upsert_user_stats(db_stats)
+
+    async def batch_update_reaction_stats(self, stats: list[tuple[int, int, datetime.datetime]]):
+        db_stats = [(giver, receiver, ts.year, ts.month) for giver, receiver, ts in stats]
+        await self.batch_upsert_reaction_stats(db_stats)
+
+    async def get_monthly_stats(self, year: int, month: int) -> list[dict]:
+        rows = await self.fetch_monthly_stats(year, month)
+        return [
+            {
+                "author_id": r[0],
+                "username": r[1],
+                "total_msgs": r[2],
+                "total_reacts": r[3],
+                "avg_reacts": r[4],
+            }
+            for r in rows
+        ]
+
+    async def get_user_monthly_stats(self, author_id: int, year: int, month: int) -> dict | None:
+        row = await self.fetch_user_monthly_stats(author_id, year, month)
+        if not row:
+            return None
+        return {"total_msgs": row[0], "total_reacts": row[1], "avg_reacts": row[2]}
+
+    async def get_reaction_inflation_raw(
+        self, monthly: bool = False, limit: int | None = None
+    ) -> list[dict]:
+        rows = await self.fetch_inflation_data(monthly, limit)
+        if monthly:
+            return [
+                {
+                    "year": r[0],
+                    "month": r[1],
+                    "total_reactions": r[2],
+                    "total_messages": r[3],
+                    "average_rpm": r[2] / r[3] if r[3] else 0,
+                }
+                for r in rows
+            ]
+        return [
+            {
+                "year": r[0],
+                "total_reactions": r[1],
+                "total_messages": r[2],
+                "average_rpm": r[1] / r[2] if r[2] else 0,
+            }
+            for r in rows
+        ]
+
+    async def get_gdp_data(self, limit: int | None = 24) -> list[dict]:
+        rows = await self.fetch_gdp_data(limit)
+        return [{"year": r[0], "month": r[1], "total_messages": r[2]} for r in rows]
+
+    async def get_hdi_data(self, limit: int = 24) -> list[dict]:
+        rows = await self.fetch_hdi_data(limit)
+        return [
+            {
+                "year": int(r[0]),
+                "month": int(r[1]),
+                "quality_count": r[2],
+                "total_count": r[3],
+                "hdi_ratio": r[4],
+            }
+            for r in rows
+        ]
+
+    async def get_reaction_trade_data(
+        self, user_id: int, year: int, month: int, limit: int = 5
+    ) -> dict:
+        data = await self.fetch_trade_data(user_id, year, month, limit)
+        return {
+            "exports": [(r[0], r[1]) for r in data["exports"]],
+            "imports": [(r[0], r[1]) for r in data["imports"]],
+            "total_given": data["total_given"],
+            "total_received": data["total_received"],
+            "trade_balance": data["trade_balance"],
+        }
+
+    async def get_reaction_trade_data_for_month(
+        self, user_id: int, year: int, month: int, limit: int = 5
+    ) -> dict:
+        data = await self.fetch_trade_data_for_month(user_id, year, month, limit)
+        return {
+            "exports": [(r[0], r[1]) for r in data["exports"]],
+            "imports": [(r[0], r[1]) for r in data["imports"]],
+            "total_given": data["total_given"],
+            "total_received": data["total_received"],
+            "trade_balance": data["trade_balance"],
+        }
+
+    async def get_reaction_network_for_month(self, year: int, month: int) -> list[dict]:
+        rows = await self.fetch_reaction_network(year, month)
+        return [
+            {
+                "giver_username": r[0],
+                "receiver_username": r[1],
+                "reaction_count": r[2],
+                "giver_messages": r[3],
+                "receiver_messages": r[4],
+            }
+            for r in rows
+        ]
+
+    async def get_reaction_network_rolling(
+        self, start_year: int, start_month: int
+    ) -> list[tuple[str, str, int]]:
+        rows = await self.fetch_reaction_network_rolling(start_year, start_month)
+        return [(r[0], r[1], r[2]) for r in rows]
+
+    async def get_reply_network_for_months(
+        self, year_months: list[tuple[int, int]]
+    ) -> list[tuple[str, str, int]]:
+        rows = await self.fetch_reply_network_for_months(year_months)
+        return [(r[0], r[1], r[2]) for r in rows]
+
+    async def get_echo_chamber_data(self, user_id: int, start_year: int, start_month: int) -> dict:
+        data = await self.fetch_user_reaction_distribution_rolling(user_id, start_year, start_month)
+        return {
+            "outgoing": [(r[0], r[1]) for r in data["outgoing"]],
+            "incoming": [(r[0], r[1]) for r in data["incoming"]],
+        }

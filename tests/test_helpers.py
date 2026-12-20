@@ -18,13 +18,10 @@ class TestGetAllReacts:
         """Test _get_all_reacts correctly sums all reaction counts."""
         mock_bot = MagicMock()
         mock_db = MagicMock()
-        mock_user_stats = MagicMock()
         mock_filter = MagicMock(spec=MessageFilter)
         mock_logger = MagicMock()
 
-        manager = BackgroundTaskManager(
-            mock_bot, mock_db, mock_user_stats, mock_filter, mock_logger
-        )
+        manager = BackgroundTaskManager(mock_bot, mock_db, mock_filter, mock_logger)
 
         # Create mock message with reactions
         mock_message = MagicMock()
@@ -42,13 +39,10 @@ class TestGetAllReacts:
         """Test _get_all_reacts returns 0 for messages without reactions."""
         mock_bot = MagicMock()
         mock_db = MagicMock()
-        mock_user_stats = MagicMock()
         mock_filter = MagicMock(spec=MessageFilter)
         mock_logger = MagicMock()
 
-        manager = BackgroundTaskManager(
-            mock_bot, mock_db, mock_user_stats, mock_filter, mock_logger
-        )
+        manager = BackgroundTaskManager(mock_bot, mock_db, mock_filter, mock_logger)
 
         mock_message = MagicMock()
         mock_message.reactions = []
@@ -61,13 +55,10 @@ class TestGetAllReacts:
         """Test _get_all_reacts with a single reaction."""
         mock_bot = MagicMock()
         mock_db = MagicMock()
-        mock_user_stats = MagicMock()
         mock_filter = MagicMock(spec=MessageFilter)
         mock_logger = MagicMock()
 
-        manager = BackgroundTaskManager(
-            mock_bot, mock_db, mock_user_stats, mock_filter, mock_logger
-        )
+        manager = BackgroundTaskManager(mock_bot, mock_db, mock_filter, mock_logger)
 
         mock_message = MagicMock()
         reaction = MagicMock()
@@ -87,12 +78,9 @@ class TestUpdateDb:
         """Test update_db does nothing when guild is not set."""
         mock_bot = MagicMock()
         mock_db = AsyncMock()
-        mock_user_stats = AsyncMock()
         mock_filter = MagicMock(spec=MessageFilter)
 
-        manager = BackgroundTaskManager(
-            mock_bot, mock_db, mock_user_stats, mock_filter, mock_logger
-        )
+        manager = BackgroundTaskManager(mock_bot, mock_db, mock_filter, mock_logger)
         manager.guild = None
 
         await manager.update_db()
@@ -108,29 +96,23 @@ class TestUpdateUsernames:
         """Test update_usernames does nothing when guild is not set."""
         mock_bot = MagicMock()
         mock_db = AsyncMock()
-        mock_user_stats = AsyncMock()
         mock_filter = MagicMock(spec=MessageFilter)
 
-        manager = BackgroundTaskManager(
-            mock_bot, mock_db, mock_user_stats, mock_filter, mock_logger
-        )
+        manager = BackgroundTaskManager(mock_bot, mock_db, mock_filter, mock_logger)
         manager.guild = None
 
         await manager.update_usernames()
 
-        mock_user_stats.update_user_mapping.assert_not_called()
+        mock_db.batch_upsert_user_mappings.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_update_usernames_respects_cooldown(self, mock_logger):
         """Test update_usernames skips if called within 24 hours."""
         mock_bot = MagicMock()
         mock_db = AsyncMock()
-        mock_user_stats = AsyncMock()
         mock_filter = MagicMock(spec=MessageFilter)
 
-        manager = BackgroundTaskManager(
-            mock_bot, mock_db, mock_user_stats, mock_filter, mock_logger
-        )
+        manager = BackgroundTaskManager(mock_bot, mock_db, mock_filter, mock_logger)
 
         # Set up mock guild
         mock_guild = MagicMock()
@@ -142,4 +124,4 @@ class TestUpdateUsernames:
 
         await manager.update_usernames()
 
-        mock_user_stats.update_user_mapping.assert_not_called()
+        mock_db.batch_upsert_user_mappings.assert_not_called()

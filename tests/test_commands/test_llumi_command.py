@@ -8,7 +8,7 @@ from unittest.mock import patch
 import discord.ext.test as dpytest
 import pytest
 
-from strofkabot.discord_db import Attachment, Message
+from strofkabot.db import Attachment, Message
 
 
 class TestLlumiCommand:

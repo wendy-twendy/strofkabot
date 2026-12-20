@@ -11,7 +11,7 @@ import datetime
 async def setup_network_users(real_user_stats, user_ids: list[int], year: int, month: int):
     """Helper to set up user mappings and stats required for network queries."""
     for user_id in user_ids:
-        await real_user_stats.update_user_mapping(user_id, f"User{user_id}")
+        await real_user_stats.upsert_user_mapping(user_id, f"User{user_id}")
         # Add minimal stats so the JOIN works
         await real_user_stats.batch_update_stats([(user_id, 1, datetime.datetime(year, month, 15))])
 
@@ -129,8 +129,8 @@ class TestRollingWindowQueries:
     async def test_rolling_reaction_network(self, real_user_stats, real_database):
         """Test rolling window reaction network aggregation."""
         # Set up required user mappings
-        await real_user_stats.update_user_mapping(111, "User111")
-        await real_user_stats.update_user_mapping(222, "User222")
+        await real_user_stats.upsert_user_mapping(111, "User111")
+        await real_user_stats.upsert_user_mapping(222, "User222")
 
         # Add reactions across multiple months
         # January
@@ -263,7 +263,7 @@ class TestLargeNetworkScaling:
         """Test creating a larger reaction network."""
         # Create 20 users with mappings and stats
         for user_id in range(100, 120):
-            await real_user_stats.update_user_mapping(user_id, f"User{user_id}")
+            await real_user_stats.upsert_user_mapping(user_id, f"User{user_id}")
             await real_user_stats.batch_update_stats([(user_id, 1, datetime.datetime(2024, 1, 15))])
 
         # Create interconnected reactions
@@ -285,11 +285,11 @@ class TestLargeNetworkScaling:
         hub_user = 100
 
         # Create user mappings and stats for hub and spokes
-        await real_user_stats.update_user_mapping(hub_user, f"Hub{hub_user}")
+        await real_user_stats.upsert_user_mapping(hub_user, f"Hub{hub_user}")
         await real_user_stats.batch_update_stats([(hub_user, 1, datetime.datetime(2024, 1, 15))])
 
         for user in range(101, 151):
-            await real_user_stats.update_user_mapping(user, f"Spoke{user}")
+            await real_user_stats.upsert_user_mapping(user, f"Spoke{user}")
             await real_user_stats.batch_update_stats([(user, 1, datetime.datetime(2024, 1, 15))])
 
         # Create a hub-and-spoke pattern (one central user)

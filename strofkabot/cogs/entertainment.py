@@ -9,7 +9,7 @@ from discord.ext import commands
 
 from strofkabot.artan_quotes import ArtanQuotes
 from strofkabot.config import ATTACHMENTS_DIR
-from strofkabot.discord_db import Database
+from strofkabot.db import Database
 from strofkabot.utils.discord_helpers import send_long_message
 
 

@@ -201,7 +201,7 @@ def test_standalone_sigterm_during_login():
 
         bot.login.side_effect = login
         os.environ["LLUMI_BOT_TOKEN"] = "fake"
-        with patch.object(commands, "Bot", return_value=bot), patch("strofkabot.discord_db.Database",return_value=AsyncMock()), patch("strofkabot.assistant.factory.build_ai", return_value=None):
+        with patch.object(commands, "Bot", return_value=bot), patch("strofkabot.db.Database",return_value=AsyncMock()), patch("strofkabot.assistant.factory.build_ai", return_value=None):
             try:
                 runpy.run_module("strofkabot.llumi",run_name="__main__")
             except SystemExit as exit:

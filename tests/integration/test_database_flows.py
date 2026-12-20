@@ -12,7 +12,7 @@ from unittest.mock import patch
 import discord.ext.test as dpytest
 import pytest
 
-from strofkabot.discord_db import Message
+from strofkabot.db import Message
 
 
 class TestMessageDatabaseFlow:
@@ -136,8 +136,8 @@ class TestUserStatsFlow:
 
     async def test_user_mapping_persistence(self, real_user_stats, real_database):
         """Test that user mappings are correctly stored and retrieved."""
-        await real_user_stats.update_user_mapping(12345, "Alice")
-        await real_user_stats.update_user_mapping(67890, "Bob")
+        await real_user_stats.upsert_user_mapping(12345, "Alice")
+        await real_user_stats.upsert_user_mapping(67890, "Bob")
 
         async with real_database.conn.execute(
             "SELECT author_id, username FROM user_mapping ORDER BY author_id"

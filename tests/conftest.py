@@ -9,9 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from strofkabot.discord_db import Database, Message
+from strofkabot.db import Database, Message
 from strofkabot.message_filter import MessageFilter
-from strofkabot.user_stats import UserStats
 
 # ============================================================================
 # Async Database Fixtures
@@ -46,18 +45,11 @@ def mock_logger() -> logging.Logger:
 
 
 @pytest.fixture
-async def user_stats_db(
-    temp_db_path: Path, mock_logger: logging.Logger
-) -> AsyncGenerator[UserStats, None]:
-    """
-    Fixture providing an initialized UserStats instance.
-
-    Yields an initialized UserStats with a Database backend, then cleans up after the test.
-    """
+async def user_stats_db(temp_db_path: Path) -> AsyncGenerator[Database, None]:
+    """Fixture providing an initialized Database instance."""
     db = Database(temp_db_path)
     await db.initialize()
-    user_stats = UserStats(db, logger=mock_logger)
-    yield user_stats
+    yield db
     await db.close()
 
 
@@ -103,14 +95,12 @@ async def populated_message_db(message_database: Database) -> Database:
 
 
 @pytest.fixture
-async def populated_user_stats(user_stats_db: UserStats) -> UserStats:
-    """
-    Fixture providing a UserStats database with sample data.
-    """
+async def populated_user_stats(user_stats_db: Database) -> Database:
+    """Fixture providing a Database with sample stats data."""
     # Add user mappings
-    await user_stats_db.update_user_mapping(12345, "Alice")
-    await user_stats_db.update_user_mapping(67890, "Bob")
-    await user_stats_db.update_user_mapping(11111, "Charlie")
+    await user_stats_db.upsert_user_mapping(12345, "Alice")
+    await user_stats_db.upsert_user_mapping(67890, "Bob")
+    await user_stats_db.upsert_user_mapping(11111, "Charlie")
 
     # Add monthly stats
     stats_data = [

@@ -293,15 +293,3 @@ class BaseDatabase:
                 logger.warning(f"Error closing database connection: {e}")
             finally:
                 self.conn = None
-
-    async def is_connected(self) -> bool:
-        """Check if database connection is alive."""
-        if self.conn is None:
-            return False
-        try:
-            # Simple query to verify connection is working
-            async with self.conn.execute("SELECT 1") as cursor:
-                await cursor.fetchone()
-            return True
-        except Exception:
-            return False

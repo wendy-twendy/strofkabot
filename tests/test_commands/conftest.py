@@ -12,9 +12,8 @@ import pytest
 from discord.ext import commands
 
 from strofkabot.artan_quotes import ArtanQuotes
-from strofkabot.discord_db import Database
+from strofkabot.db import Database
 from strofkabot.llumi import LlumiBot
-from strofkabot.user_stats import UserStats
 
 
 @pytest.fixture
@@ -43,19 +42,18 @@ async def bot_with_mocked_db(tmp_path: Path, mock_logger: logging.Logger):
 
     # Mock database
     mock_db = AsyncMock(spec=Database)
-    mock_user_stats = AsyncMock(spec=UserStats)
 
     # Create mock artan quotes
     quotes_file = tmp_path / "test_quotes.yaml"
     quotes_file.write_text('- "Test quote 1"\n- "Test quote 2"\n')
     mock_artan = ArtanQuotes(quotes_file)
 
-    cog = LlumiBot(b, mock_db, mock_user_stats, mock_artan, None, mock_logger)
+    cog = LlumiBot(b, mock_db, mock_artan, None, mock_logger)
     await b.add_cog(cog)
 
     dpytest.configure(b)
 
-    yield b, mock_db, mock_user_stats, cog
+    yield b, mock_db, mock_db, cog
 
     await dpytest.empty_queue()
 

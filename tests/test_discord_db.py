@@ -4,7 +4,7 @@ Tests for the Database class.
 
 import datetime
 
-from strofkabot.discord_db import Attachment, Database, Message
+from strofkabot.db import Attachment, Database, Message
 
 
 class TestDatabaseInitialization:
@@ -1177,7 +1177,7 @@ class TestPredictionOperations:
 
     async def test_prediction_dataclass_fields(self, message_database: Database):
         """Test that returned Prediction has all expected fields."""
-        from strofkabot.discord_db import Prediction
+        from strofkabot.db import Prediction
 
         await message_database.add_prediction(
             author_id=12345,

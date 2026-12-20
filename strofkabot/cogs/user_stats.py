@@ -7,8 +7,7 @@ import re
 import discord
 from discord.ext import commands
 
-from strofkabot.discord_db import Database
-from strofkabot.user_stats import UserStats
+from strofkabot.db import Database
 from strofkabot.utils import (
     adjust_month,
     create_activity_heatmap,
@@ -28,12 +27,10 @@ class UserStatsCog(commands.Cog):
     def __init__(
         self,
         bot: commands.Bot,
-        user_stats: UserStats,
         db: Database,
         logger: logging.Logger,
     ):
         self.bot = bot
-        self.user_stats = user_stats
         self.db = db
         self.logger = logger
 
@@ -56,11 +53,11 @@ class UserStatsCog(commands.Cog):
                     month,
                     parsed_args.get("least", False),
                     parsed_args.get("all_users", False),
-                    self.user_stats,
+                    self.db,
                     self.bot,
                 )
             else:
-                await send_personal_stats(ctx, year, month, self.user_stats)
+                await send_personal_stats(ctx, year, month, self.db)
         except Exception as e:
             self.logger.exception(f"Error in send_rpm_stats: {str(e)}")
             await ctx.send("An error occurred while fetching RPM statistics.")
@@ -73,7 +70,7 @@ class UserStatsCog(commands.Cog):
             show_all = "--all" in args.lower()
             current_date = datetime.datetime.now(datetime.UTC)
             await send_most_liked_stats(
-                ctx, current_date.year, current_date.month, 0, self.user_stats, self.bot, show_all
+                ctx, current_date.year, current_date.month, 0, self.db, self.bot, show_all
             )
             self.logger.info(f"Most-liked stats requested by {ctx.author} (show_all={show_all})")
         except Exception:

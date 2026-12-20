@@ -16,9 +16,9 @@ class TestMonthlyStatsFlow:
     async def test_monthly_stats_aggregation(self, real_user_stats):
         """Test that monthly stats correctly aggregate user data."""
         # Add stats for multiple users in January 2024
-        await real_user_stats.update_user_mapping(111, "Alice")
-        await real_user_stats.update_user_mapping(222, "Bob")
-        await real_user_stats.update_user_mapping(333, "Charlie")
+        await real_user_stats.upsert_user_mapping(111, "Alice")
+        await real_user_stats.upsert_user_mapping(222, "Bob")
+        await real_user_stats.upsert_user_mapping(333, "Charlie")
 
         stats_data = [
             # Alice: 3 messages, 15 total reactions (avg 5.0)
@@ -59,7 +59,7 @@ class TestMonthlyStatsFlow:
 
     async def test_user_specific_monthly_stats(self, real_user_stats):
         """Test fetching stats for a specific user."""
-        await real_user_stats.update_user_mapping(111, "Alice")
+        await real_user_stats.upsert_user_mapping(111, "Alice")
 
         stats_data = [
             (111, 5, datetime.datetime(2024, 1, 1)),
@@ -88,9 +88,9 @@ class TestLeaderboardDataFlow:
     async def test_leaderboard_ordering(self, real_user_stats):
         """Test that leaderboard is ordered by average reactions descending."""
         # Create users with different stats
-        await real_user_stats.update_user_mapping(111, "Low")
-        await real_user_stats.update_user_mapping(222, "Medium")
-        await real_user_stats.update_user_mapping(333, "High")
+        await real_user_stats.upsert_user_mapping(111, "Low")
+        await real_user_stats.upsert_user_mapping(222, "Medium")
+        await real_user_stats.upsert_user_mapping(333, "High")
 
         stats_data = [
             # Low: avg 2.0
@@ -115,8 +115,8 @@ class TestLeaderboardDataFlow:
 
     async def test_leaderboard_with_ties(self, real_user_stats):
         """Test leaderboard handling of tied average reactions."""
-        await real_user_stats.update_user_mapping(111, "User1")
-        await real_user_stats.update_user_mapping(222, "User2")
+        await real_user_stats.upsert_user_mapping(111, "User1")
+        await real_user_stats.upsert_user_mapping(222, "User2")
 
         # Both users have same average
         stats_data = [
@@ -137,7 +137,7 @@ class TestUserMappingFlow:
 
     async def test_user_mapping_update(self, real_user_stats, real_database):
         """Test that user mapping updates correctly."""
-        await real_user_stats.update_user_mapping(111, "OriginalName")
+        await real_user_stats.upsert_user_mapping(111, "OriginalName")
 
         # Verify initial mapping
         async with real_database.conn.execute(
@@ -147,7 +147,7 @@ class TestUserMappingFlow:
             assert row[0] == "OriginalName"
 
         # Update the mapping
-        await real_user_stats.update_user_mapping(111, "NewName")
+        await real_user_stats.upsert_user_mapping(111, "NewName")
 
         # Verify updated mapping
         async with real_database.conn.execute(
@@ -166,7 +166,7 @@ class TestUserMappingFlow:
         ]
 
         for author_id, username in users:
-            await real_user_stats.update_user_mapping(author_id, username)
+            await real_user_stats.upsert_user_mapping(author_id, username)
 
         # Verify all mappings
         async with real_database.conn.execute("SELECT COUNT(*) FROM user_mapping") as cursor:
@@ -180,7 +180,7 @@ class TestStatsResetFlow:
     async def test_reset_clears_all_data(self, real_user_stats, real_database):
         """Test that reset_stats clears all user statistics."""
         # Add some data
-        await real_user_stats.update_user_mapping(111, "Test")
+        await real_user_stats.upsert_user_mapping(111, "Test")
         await real_user_stats.batch_update_stats(
             [
                 (111, 5, datetime.datetime(2024, 1, 1)),
@@ -198,7 +198,7 @@ class TestStatsResetFlow:
             assert (await cursor.fetchone())[0] > 0
 
         # Reset
-        await real_user_stats.reset_stats()
+        await real_user_stats.delete_all_user_stats()
 
         # Verify stats are cleared
         async with real_database.conn.execute("SELECT COUNT(*) FROM user_stats_monthly") as cursor:
@@ -251,7 +251,7 @@ class TestEdgeCases:
 
     async def test_zero_reaction_messages(self, real_user_stats):
         """Test handling of messages with zero reactions."""
-        await real_user_stats.update_user_mapping(111, "ZeroReacts")
+        await real_user_stats.upsert_user_mapping(111, "ZeroReacts")
 
         stats_data = [
             (111, 0, datetime.datetime(2024, 1, 1)),
@@ -268,7 +268,7 @@ class TestEdgeCases:
 
     async def test_single_message_statistics(self, real_user_stats):
         """Test statistics for a user with only one message."""
-        await real_user_stats.update_user_mapping(111, "SingleMsg")
+        await real_user_stats.upsert_user_mapping(111, "SingleMsg")
 
         await real_user_stats.batch_update_stats(
             [
@@ -284,7 +284,7 @@ class TestEdgeCases:
 
     async def test_high_reaction_count(self, real_user_stats):
         """Test handling of very high reaction counts."""
-        await real_user_stats.update_user_mapping(111, "PopularUser")
+        await real_user_stats.upsert_user_mapping(111, "PopularUser")
 
         # Message with many reactions
         await real_user_stats.batch_update_stats(

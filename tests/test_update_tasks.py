@@ -17,16 +17,14 @@ class TestBackgroundTaskManagerInit:
         """Test that all dependencies are stored correctly."""
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         message_filter = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.tasks.update_tasks.ImageProcessor"):
-            manager = BackgroundTaskManager(bot, db, user_stats, message_filter, logger)
+            manager = BackgroundTaskManager(bot, db, message_filter, logger)
 
         assert manager.bot is bot
         assert manager.db is db
-        assert manager.user_stats is user_stats
         assert manager.message_filter is message_filter
         assert manager.logger is logger
         assert manager.guild is None
@@ -35,12 +33,11 @@ class TestBackgroundTaskManagerInit:
         """Test that image processor is created."""
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         message_filter = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.tasks.update_tasks.ImageProcessor") as MockImageProcessor:
-            manager = BackgroundTaskManager(bot, db, user_stats, message_filter, logger)
+            manager = BackgroundTaskManager(bot, db, message_filter, logger)
             MockImageProcessor.assert_called_once()
             assert manager.image_processor is not None
 
@@ -52,12 +49,11 @@ class TestSetGuild:
         """Test that guild is set correctly."""
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         message_filter = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.tasks.update_tasks.ImageProcessor"):
-            manager = BackgroundTaskManager(bot, db, user_stats, message_filter, logger)
+            manager = BackgroundTaskManager(bot, db, message_filter, logger)
 
         mock_guild = MagicMock()
         manager.set_guild(mock_guild)
@@ -72,12 +68,11 @@ class TestClose:
         """Test that close method is a no-op (database closed by LlumiBot)."""
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         message_filter = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.tasks.update_tasks.ImageProcessor"):
-            manager = BackgroundTaskManager(bot, db, user_stats, message_filter, logger)
+            manager = BackgroundTaskManager(bot, db, message_filter, logger)
 
         # Should not raise
         await manager.close()
@@ -95,9 +90,8 @@ class TestUpdateDb:
         db.update_last_scanned_timestamp = AsyncMock()
         db.add_history_messages = AsyncMock()
         db.update_scrape_progress = AsyncMock()
-        user_stats = MagicMock()
-        user_stats.batch_update_stats = AsyncMock()
-        user_stats.batch_update_reaction_stats = AsyncMock()
+        db.batch_update_stats = AsyncMock()
+        db.batch_update_reaction_stats = AsyncMock()
         message_filter = MagicMock()
         message_filter.is_valid_message = MagicMock(return_value=True)
         logger = logging.getLogger("test")
@@ -106,7 +100,6 @@ class TestUpdateDb:
         manager = BackgroundTaskManager(
             bot,
             db,
-            user_stats,
             message_filter,
             logger,
             image_processor=mock_image_processor,
@@ -160,9 +153,8 @@ class TestProcessChannel:
         db.attachment_exists = AsyncMock(return_value=False)
         db.add_history_messages = AsyncMock()
         db.update_scrape_progress = AsyncMock()
-        user_stats = MagicMock()
-        user_stats.batch_update_stats = AsyncMock()
-        user_stats.batch_update_reaction_stats = AsyncMock()
+        db.batch_update_stats = AsyncMock()
+        db.batch_update_reaction_stats = AsyncMock()
         message_filter = MagicMock()
         message_filter.is_valid_message = MagicMock(return_value=True)
         logger = logging.getLogger("test")
@@ -172,7 +164,6 @@ class TestProcessChannel:
         manager = BackgroundTaskManager(
             bot,
             db,
-            user_stats,
             message_filter,
             logger,
             image_processor=mock_image_processor,
@@ -351,12 +342,11 @@ class TestCollectReactions:
     def manager(self):
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         message_filter = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.tasks.update_tasks.ImageProcessor"):
-            return BackgroundTaskManager(bot, db, user_stats, message_filter, logger)
+            return BackgroundTaskManager(bot, db, message_filter, logger)
 
     async def test_collects_user_reactions(self, manager):
         """Test that user reactions are collected."""
@@ -406,12 +396,11 @@ class TestGetAllReacts:
     def manager(self):
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         message_filter = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.tasks.update_tasks.ImageProcessor"):
-            return BackgroundTaskManager(bot, db, user_stats, message_filter, logger)
+            return BackgroundTaskManager(bot, db, message_filter, logger)
 
     def test_sums_reaction_counts(self, manager):
         """Test that all reaction counts are summed."""
@@ -444,12 +433,11 @@ class TestSerializeReactions:
     def manager(self):
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         message_filter = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.tasks.update_tasks.ImageProcessor"):
-            return BackgroundTaskManager(bot, db, user_stats, message_filter, logger)
+            return BackgroundTaskManager(bot, db, message_filter, logger)
 
     def test_serializes_reactions_to_json(self, manager):
         """Test that reactions are serialized to JSON."""
@@ -484,13 +472,12 @@ class TestUpdateUsernames:
     def manager(self):
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         db.batch_upsert_user_mappings = AsyncMock()
         message_filter = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.tasks.update_tasks.ImageProcessor"):
-            return BackgroundTaskManager(bot, db, user_stats, message_filter, logger)
+            return BackgroundTaskManager(bot, db, message_filter, logger)
 
     async def test_skips_when_guild_not_set(self, manager):
         """Test that update is skipped when guild is not set."""
@@ -567,12 +554,11 @@ class TestCheckPredictions:
         db.get_due_predictions = AsyncMock(return_value=[])
         db.mark_prediction_posted = AsyncMock()
         db.increment_prediction_retry = AsyncMock(return_value=1)
-        user_stats = MagicMock()
         message_filter = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.tasks.update_tasks.ImageProcessor"):
-            manager = BackgroundTaskManager(bot, db, user_stats, message_filter, logger)
+            manager = BackgroundTaskManager(bot, db, message_filter, logger)
             manager.guild = MagicMock()
             return manager
 
@@ -596,7 +582,7 @@ class TestCheckPredictions:
 
     async def test_posts_overdue_predictions(self, manager):
         """Test that overdue predictions are posted."""
-        from strofkabot.discord_db import Prediction
+        from strofkabot.db import Prediction
 
         yesterday = datetime.datetime.now(datetime.UTC).date() - datetime.timedelta(days=1)
         mock_prediction = Prediction(
@@ -619,7 +605,7 @@ class TestCheckPredictions:
 
     async def test_posts_midday_predictions(self, manager):
         """Test that today's predictions are posted at midday."""
-        from strofkabot.discord_db import Prediction
+        from strofkabot.db import Prediction
 
         today = datetime.date.today()
         mock_prediction = Prediction(
@@ -649,7 +635,7 @@ class TestCheckPredictions:
 
     async def test_increments_retry_on_failure(self, manager):
         """Test that retry count is incremented on posting failure."""
-        from strofkabot.discord_db import Prediction
+        from strofkabot.db import Prediction
 
         yesterday = datetime.datetime.now(datetime.UTC).date() - datetime.timedelta(days=1)
         mock_prediction = Prediction(
@@ -675,7 +661,7 @@ class TestCheckPredictions:
 
     async def test_gives_up_after_max_retries(self, manager):
         """Test that prediction is given up after max retries."""
-        from strofkabot.discord_db import Prediction
+        from strofkabot.db import Prediction
 
         yesterday = datetime.datetime.now(datetime.UTC).date() - datetime.timedelta(days=1)
         mock_prediction = Prediction(
@@ -709,12 +695,11 @@ class TestPostPrediction:
     def manager(self):
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         message_filter = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.tasks.update_tasks.ImageProcessor"):
-            manager = BackgroundTaskManager(bot, db, user_stats, message_filter, logger)
+            manager = BackgroundTaskManager(bot, db, message_filter, logger)
             manager.guild = MagicMock()
             return manager
 
@@ -725,7 +710,7 @@ class TestPostPrediction:
 
     async def test_logs_warning_when_channel_not_found(self, manager):
         """Test that warning is logged when channel is not found."""
-        from strofkabot.discord_db import Prediction
+        from strofkabot.db import Prediction
 
         mock_prediction = Prediction(
             id=1,
@@ -748,7 +733,7 @@ class TestPostPrediction:
 
     async def test_posts_embed_with_reactions(self, manager):
         """Test that prediction is posted with voting reactions."""
-        from strofkabot.discord_db import Prediction
+        from strofkabot.db import Prediction
 
         mock_prediction = Prediction(
             id=1,
@@ -778,7 +763,7 @@ class TestPostPrediction:
 
     async def test_uses_member_avatar_when_available(self, manager):
         """Test that member avatar is used when available."""
-        from strofkabot.discord_db import Prediction
+        from strofkabot.db import Prediction
 
         mock_prediction = Prediction(
             id=1,
@@ -837,12 +822,11 @@ class TestUpdateHistoryIndex:
     def manager(self):
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         message_filter = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.tasks.update_tasks.ImageProcessor"):
-            return BackgroundTaskManager(bot, db, user_stats, message_filter, logger)
+            return BackgroundTaskManager(bot, db, message_filter, logger)
 
     @pytest.mark.asyncio
     async def test_skips_when_db_missing(self, manager, tmp_path):

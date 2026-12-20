@@ -15,16 +15,14 @@ class TestLlumiBotInit:
         """Test that all dependencies are stored correctly."""
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         artan_quotes = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.llumi.BackgroundTaskManager"):
-            cog = LlumiBot(bot, db, user_stats, artan_quotes, None, logger)
+            cog = LlumiBot(bot, db, artan_quotes, None, logger)
 
         assert cog.bot is bot
         assert cog.db is db
-        assert cog.user_stats is user_stats
         assert cog.artan_quotes is artan_quotes
         assert cog.logger is logger
         assert cog.guild is None
@@ -33,11 +31,10 @@ class TestLlumiBotInit:
         """Test that task manager is created."""
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.llumi.BackgroundTaskManager") as MockTaskManager:
-            cog = LlumiBot(bot, db, user_stats, None, None, logger)
+            cog = LlumiBot(bot, db, None, None, logger)
             MockTaskManager.assert_called_once()
             assert cog.task_manager is not None
 
@@ -51,12 +48,11 @@ class TestCogLoad:
         bot.add_cog = AsyncMock()
         db = MagicMock()
         db.initialize = AsyncMock()
-        user_stats = MagicMock()
         artan_quotes = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.llumi.BackgroundTaskManager"):
-            return LlumiBot(bot, db, user_stats, artan_quotes, None, logger)
+            return LlumiBot(bot, db, artan_quotes, None, logger)
 
     async def test_initializes_database(self, cog):
         """Test that database is initialized."""
@@ -94,7 +90,6 @@ class TestCogUnload:
         """Test that task manager is closed."""
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.llumi.BackgroundTaskManager") as MockTaskManager:
@@ -102,7 +97,7 @@ class TestCogUnload:
             mock_task_manager.close = AsyncMock()
             MockTaskManager.return_value = mock_task_manager
 
-            cog = LlumiBot(bot, db, user_stats, None, None, logger)
+            cog = LlumiBot(bot, db, None, None, logger)
             jobs = [MagicMock() for _ in range(3)]
             cog.update_db_task, cog.update_usernames_task, cog.check_predictions_task = jobs
             await cog.cog_unload()
@@ -122,13 +117,12 @@ class TestOnReady:
         bot.user.id = 12345
         bot.get_guild = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.llumi.BackgroundTaskManager") as MockTaskManager:
             mock_task_manager = MagicMock()
             MockTaskManager.return_value = mock_task_manager
-            cog = LlumiBot(bot, db, user_stats, None, None, logger)
+            cog = LlumiBot(bot, db, None, None, logger)
             # Mock the task loops
             cog.update_db_task = MagicMock()
             cog.update_usernames_task = MagicMock()
@@ -211,7 +205,6 @@ class TestUpdateDbTask:
         """Test that update_db is called on task manager."""
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.llumi.BackgroundTaskManager") as MockTaskManager:
@@ -219,7 +212,7 @@ class TestUpdateDbTask:
             mock_task_manager.update_db = AsyncMock()
             MockTaskManager.return_value = mock_task_manager
 
-            cog = LlumiBot(bot, db, user_stats, None, None, logger)
+            cog = LlumiBot(bot, db, None, None, logger)
             # Call the underlying coroutine directly
             await cog.update_db_task.coro(cog)
 
@@ -229,7 +222,6 @@ class TestUpdateDbTask:
         """Test that exceptions are logged."""
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.llumi.BackgroundTaskManager") as MockTaskManager:
@@ -237,7 +229,7 @@ class TestUpdateDbTask:
             mock_task_manager.update_db = AsyncMock(side_effect=Exception("DB error"))
             MockTaskManager.return_value = mock_task_manager
 
-            cog = LlumiBot(bot, db, user_stats, None, None, logger)
+            cog = LlumiBot(bot, db, None, None, logger)
 
             with patch.object(cog.logger, "exception") as mock_exception:
                 await cog.update_db_task.coro(cog)
@@ -251,7 +243,6 @@ class TestUpdateUsernamesTask:
         """Test that update_usernames is called on task manager."""
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.llumi.BackgroundTaskManager") as MockTaskManager:
@@ -259,7 +250,7 @@ class TestUpdateUsernamesTask:
             mock_task_manager.update_usernames = AsyncMock()
             MockTaskManager.return_value = mock_task_manager
 
-            cog = LlumiBot(bot, db, user_stats, None, None, logger)
+            cog = LlumiBot(bot, db, None, None, logger)
             await cog.update_usernames_task.coro(cog)
 
             mock_task_manager.update_usernames.assert_called_once()
@@ -268,7 +259,6 @@ class TestUpdateUsernamesTask:
         """Test that exceptions are logged."""
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.llumi.BackgroundTaskManager") as MockTaskManager:
@@ -276,7 +266,7 @@ class TestUpdateUsernamesTask:
             mock_task_manager.update_usernames = AsyncMock(side_effect=Exception("Error"))
             MockTaskManager.return_value = mock_task_manager
 
-            cog = LlumiBot(bot, db, user_stats, None, None, logger)
+            cog = LlumiBot(bot, db, None, None, logger)
 
             with patch.object(cog.logger, "exception") as mock_exception:
                 await cog.update_usernames_task.coro(cog)
@@ -290,7 +280,6 @@ class TestCheckPredictionsTask:
         """Test that check_predictions is called on task manager."""
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.llumi.BackgroundTaskManager") as MockTaskManager:
@@ -298,7 +287,7 @@ class TestCheckPredictionsTask:
             mock_task_manager.check_predictions = AsyncMock()
             MockTaskManager.return_value = mock_task_manager
 
-            cog = LlumiBot(bot, db, user_stats, None, None, logger)
+            cog = LlumiBot(bot, db, None, None, logger)
             await cog.check_predictions_task.coro(cog)
 
             mock_task_manager.check_predictions.assert_called_once()
@@ -307,7 +296,6 @@ class TestCheckPredictionsTask:
         """Test that exceptions are logged."""
         bot = MagicMock()
         db = MagicMock()
-        user_stats = MagicMock()
         logger = logging.getLogger("test")
 
         with patch("strofkabot.llumi.BackgroundTaskManager") as MockTaskManager:
@@ -315,7 +303,7 @@ class TestCheckPredictionsTask:
             mock_task_manager.check_predictions = AsyncMock(side_effect=Exception("Error"))
             MockTaskManager.return_value = mock_task_manager
 
-            cog = LlumiBot(bot, db, user_stats, None, None, logger)
+            cog = LlumiBot(bot, db, None, None, logger)
 
             with patch.object(cog.logger, "exception") as mock_exception:
                 await cog.check_predictions_task.coro(cog)

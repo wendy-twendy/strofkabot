@@ -6,7 +6,7 @@ import logging
 import discord
 from discord.ext import commands
 
-from strofkabot.user_stats import UserStats
+from strofkabot.db import Database
 from strofkabot.utils import (
     adjust_month,
     calculate_monthly_inflation,
@@ -33,12 +33,12 @@ class EconomicsCog(commands.Cog):
     def __init__(
         self,
         bot: commands.Bot,
-        user_stats: UserStats,
+        db: Database,
         guild: discord.Guild | None,
         logger: logging.Logger,
     ):
         self.bot = bot
-        self.user_stats = user_stats
+        self.db = db
         self.guild = guild
         self.logger = logger
 
@@ -50,7 +50,7 @@ class EconomicsCog(commands.Cog):
     async def send_inflation_stats(self, ctx: commands.Context):
         try:
             self.logger.info("Fetching reaction inflation data")
-            monthly_data, yearly_data = await fetch_inflation_data(self.user_stats)
+            monthly_data, yearly_data = await fetch_inflation_data(self.db)
 
             monthly_inflation = calculate_monthly_inflation(monthly_data)
             yearly_inflation = calculate_yearly_inflation(yearly_data)
@@ -93,7 +93,7 @@ class EconomicsCog(commands.Cog):
         """Send yearly (rolling 12-month) trade report."""
         try:
             self.logger.info(f"Generating yearly trade report for user {target_user.id}")
-            trade_data = await get_reaction_trade_data(self.user_stats, target_user.id, self.guild)
+            trade_data = await get_reaction_trade_data(self.db, target_user.id, self.guild)
             report = format_yearly_trade_report(trade_data, target_user.display_name)
             await ctx.send(report)
             self.logger.info(f"Yearly trade report sent for user {target_user.id}")
@@ -115,7 +115,7 @@ class EconomicsCog(commands.Cog):
             )
 
             trade_data = await get_reaction_trade_data_for_month(
-                self.user_stats, target_user.id, target_year, target_month, self.guild
+                self.db, target_user.id, target_year, target_month, self.guild
             )
 
             period_str = datetime.date(target_year, target_month, 1).strftime("%B %Y")
@@ -141,7 +141,7 @@ class EconomicsCog(commands.Cog):
         try:
             show_all = "--all" in args.lower()
             self.logger.info(f"Generating GDP plot (show_all={show_all})")
-            gdp_data = await fetch_gdp_data(self.user_stats, show_all=show_all)
+            gdp_data = await fetch_gdp_data(self.db, show_all=show_all)
 
             if not gdp_data:
                 await ctx.send("No message data available for GDP calculation.")
@@ -159,7 +159,7 @@ class EconomicsCog(commands.Cog):
     async def show_server_hdi(self, ctx: commands.Context):
         try:
             self.logger.info("Generating HDI plot")
-            hdi_data = await fetch_hdi_data(self.user_stats)
+            hdi_data = await fetch_hdi_data(self.db)
 
             if not hdi_data:
                 await ctx.send("No message data available for HDI calculation.")

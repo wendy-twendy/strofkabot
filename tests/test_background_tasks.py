@@ -12,12 +12,11 @@ import pytest
 from discord.ext import commands
 
 from strofkabot.artan_quotes import ArtanQuotes
-from strofkabot.discord_db import Database
+from strofkabot.db import Database
 from strofkabot.image_processor import ImageProcessor
 from strofkabot.llumi import LlumiBot, setup_logging
 from strofkabot.message_filter import MessageFilter
 from strofkabot.tasks import BackgroundTaskManager
-from strofkabot.user_stats import UserStats
 
 
 @pytest.fixture
@@ -32,16 +31,15 @@ async def llumi_cog(tmp_path: Path, mock_logger: logging.Logger):
 
     # Mock database
     mock_db = AsyncMock(spec=Database)
-    mock_user_stats = AsyncMock(spec=UserStats)
 
     # Create mock artan quotes
     quotes_file = tmp_path / "test_quotes.yaml"
     quotes_file.write_text('- "Test quote"\n')
     mock_artan = ArtanQuotes(quotes_file)
 
-    cog = LlumiBot(bot, mock_db, mock_user_stats, mock_artan, None, mock_logger)
+    cog = LlumiBot(bot, mock_db, mock_artan, None, mock_logger)
 
-    yield cog, mock_db, mock_user_stats
+    yield cog, mock_db, mock_db
 
 
 @pytest.fixture
@@ -55,20 +53,18 @@ async def task_manager(mock_logger: logging.Logger):
     await bot._async_setup_hook()
 
     mock_db = AsyncMock(spec=Database)
-    mock_user_stats = AsyncMock(spec=UserStats)
     mock_filter = MagicMock(spec=MessageFilter)
     mock_image_processor = MagicMock(spec=ImageProcessor)
 
     manager = BackgroundTaskManager(
         bot=bot,
         db=mock_db,
-        user_stats=mock_user_stats,
         message_filter=mock_filter,
         logger=mock_logger,
         image_processor=mock_image_processor,
     )
 
-    yield manager, mock_db, mock_user_stats
+    yield manager, mock_db, mock_db
 
 
 class TestSetupLogging:
@@ -124,7 +120,7 @@ class TestCollectReactions:
     @pytest.mark.asyncio
     async def test_no_reactions(self, task_manager):
         """Test collecting reactions from message with no reactions."""
-        manager, _, mock_user_stats = task_manager
+        manager, _, mock_db = task_manager
 
         mock_message = MagicMock()
         mock_message.reactions = []
@@ -138,7 +134,7 @@ class TestCollectReactions:
     @pytest.mark.asyncio
     async def test_multiple_reactions(self, task_manager):
         """Test collecting reactions from message with multiple reactions."""
-        manager, _, mock_user_stats = task_manager
+        manager, _, mock_db = task_manager
 
         # Create mock users
         user1 = MagicMock()
@@ -174,7 +170,7 @@ class TestCollectReactions:
     @pytest.mark.asyncio
     async def test_filters_bot_reactors(self, task_manager):
         """Test that bot reactors are filtered out."""
-        manager, _, mock_user_stats = task_manager
+        manager, _, mock_db = task_manager
 
         # Create bot user and human user
         bot_user = MagicMock()
@@ -212,7 +208,7 @@ class TestUpdateUsernames:
     @pytest.mark.asyncio
     async def test_skips_when_no_guild(self, task_manager):
         """Test that update skips when guild is not set."""
-        manager, _, mock_user_stats = task_manager
+        manager, _, mock_db = task_manager
 
         manager.guild = None
         await manager.update_usernames()
@@ -222,7 +218,7 @@ class TestUpdateUsernames:
     @pytest.mark.asyncio
     async def test_respects_cooldown(self, task_manager):
         """Test that update is skipped if less than 24 hours since last update."""
-        manager, _, mock_user_stats = task_manager
+        manager, _, mock_db = task_manager
 
         manager.guild = MagicMock()
         manager.guild.members = []
@@ -236,7 +232,7 @@ class TestUpdateUsernames:
     @pytest.mark.asyncio
     async def test_updates_all_members(self, task_manager):
         """Test that all members' usernames are updated."""
-        manager, _, mock_user_stats = task_manager
+        manager, _, mock_db = task_manager
 
         member1 = MagicMock()
         member1.id = 111
@@ -262,7 +258,7 @@ class TestUpdateUsernames:
     @pytest.mark.asyncio
     async def test_strips_emojis(self, task_manager):
         """Test that emojis are removed from display names."""
-        manager, _, mock_user_stats = task_manager
+        manager, _, mock_db = task_manager
 
         member = MagicMock()
         member.id = 111
@@ -344,7 +340,7 @@ class TestUpdateDb:
     @pytest.mark.asyncio
     async def test_skips_when_no_guild(self, task_manager):
         """Test that update_db returns early if guild is not set."""
-        manager, mock_db, mock_user_stats = task_manager
+        manager, mock_db, mock_db = task_manager
 
         manager.guild = None
         await manager.update_db()
@@ -355,7 +351,7 @@ class TestUpdateDb:
     @pytest.mark.asyncio
     async def test_filters_unreadable_channels(self, task_manager):
         """Test that only channels with read permission are processed."""
-        manager, mock_db, mock_user_stats = task_manager
+        manager, mock_db, mock_db = task_manager
 
         # Create channels with different permissions
         readable_channel = MagicMock(spec=discord.TextChannel)
@@ -398,7 +394,7 @@ class TestProcessChannel:
     @pytest.mark.asyncio
     async def test_process_channel_empty(self, task_manager):
         """Test processing channel with no messages."""
-        manager, mock_db, mock_user_stats = task_manager
+        manager, mock_db, mock_db = task_manager
 
         mock_channel = MagicMock(spec=discord.TextChannel)
         mock_channel.name = "test-channel"
@@ -430,13 +426,11 @@ class TestProcessChannel:
         mock_bot.user.id = 999
 
         mock_db = AsyncMock(spec=Database)
-        mock_user_stats = AsyncMock(spec=UserStats)
         mock_filter = MagicMock(spec=MessageFilter)
 
         manager = BackgroundTaskManager(
             bot=mock_bot,
             db=mock_db,
-            user_stats=mock_user_stats,
             message_filter=mock_filter,
             logger=mock_logger,
         )
@@ -465,7 +459,7 @@ class TestProcessChannel:
         await manager._process_channel(mock_channel, scan_until)
 
         # Should not update stats for bot messages
-        mock_user_stats.batch_update_stats.assert_not_called()
+        mock_db.batch_update_stats.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_process_channel_skips_empty_content(self, mock_logger):
@@ -475,14 +469,12 @@ class TestProcessChannel:
         mock_bot.user.id = 999
 
         mock_db = AsyncMock(spec=Database)
-        mock_user_stats = AsyncMock(spec=UserStats)
         mock_filter = MagicMock(spec=MessageFilter)
         mock_image_processor = MagicMock(spec=ImageProcessor)
 
         manager = BackgroundTaskManager(
             bot=mock_bot,
             db=mock_db,
-            user_stats=mock_user_stats,
             message_filter=mock_filter,
             logger=mock_logger,
             image_processor=mock_image_processor,
@@ -515,7 +507,7 @@ class TestProcessChannel:
         await manager._process_channel(mock_channel, scan_until)
 
         # Should not add stats for empty messages
-        mock_user_stats.batch_update_stats.assert_not_called()
+        mock_db.batch_update_stats.assert_not_called()
         # But should still record to message history
         mock_db.add_history_messages.assert_called()
 
@@ -527,7 +519,6 @@ class TestProcessChannel:
         mock_bot.user.id = 999
 
         mock_db = AsyncMock(spec=Database)
-        mock_user_stats = AsyncMock(spec=UserStats)
         mock_filter = MagicMock(spec=MessageFilter)
         mock_filter.is_valid_message.return_value = True
         mock_image_processor = MagicMock(spec=ImageProcessor)
@@ -535,7 +526,6 @@ class TestProcessChannel:
         manager = BackgroundTaskManager(
             bot=mock_bot,
             db=mock_db,
-            user_stats=mock_user_stats,
             message_filter=mock_filter,
             logger=mock_logger,
             image_processor=mock_image_processor,
@@ -574,7 +564,7 @@ class TestProcessChannel:
         # Should not add to messages table (below threshold)
         mock_db.add_messages.assert_not_called()
         # But should still update stats
-        mock_user_stats.batch_update_stats.assert_called()
+        mock_db.batch_update_stats.assert_called()
 
     @pytest.mark.asyncio
     async def test_process_channel_applies_message_filter(self, mock_logger):
@@ -584,7 +574,6 @@ class TestProcessChannel:
         mock_bot.user.id = 999
 
         mock_db = AsyncMock(spec=Database)
-        mock_user_stats = AsyncMock(spec=UserStats)
         mock_filter = MagicMock(spec=MessageFilter)
         mock_filter.is_valid_message.return_value = False  # Filter rejects
         mock_image_processor = MagicMock(spec=ImageProcessor)
@@ -593,7 +582,6 @@ class TestProcessChannel:
         manager = BackgroundTaskManager(
             bot=mock_bot,
             db=mock_db,
-            user_stats=mock_user_stats,
             message_filter=mock_filter,
             logger=mock_logger,
             image_processor=mock_image_processor,
@@ -637,7 +625,7 @@ class TestProcessChannel:
     @pytest.mark.asyncio
     async def test_process_channel_updates_timestamp(self, task_manager):
         """Test that last scanned timestamp is updated after processing."""
-        manager, mock_db, mock_user_stats = task_manager
+        manager, mock_db, mock_db = task_manager
 
         mock_channel = MagicMock(spec=discord.TextChannel)
         mock_channel.name = "test-channel"
@@ -668,14 +656,12 @@ class TestProcessChannel:
         mock_bot.user.id = 999
 
         mock_db = AsyncMock(spec=Database)
-        mock_user_stats = AsyncMock(spec=UserStats)
         mock_filter = MagicMock(spec=MessageFilter)
         mock_image_processor = MagicMock(spec=ImageProcessor)
 
         manager = BackgroundTaskManager(
             bot=mock_bot,
             db=mock_db,
-            user_stats=mock_user_stats,
             message_filter=mock_filter,
             logger=mock_logger,
             image_processor=mock_image_processor,
@@ -713,7 +699,7 @@ class TestProcessChannel:
         await manager._process_channel(mock_channel, scan_until)
 
         # Should call batch_update_stats twice: once at 100, once for remaining 50
-        assert mock_user_stats.batch_update_stats.call_count == 2
+        assert mock_db.batch_update_stats.call_count == 2
 
 
 class TestTaskLoops:
@@ -722,7 +708,7 @@ class TestTaskLoops:
     @pytest.mark.asyncio
     async def test_update_db_task_calls_update_db(self, llumi_cog):
         """Test that update_db_task executes task_manager.update_db."""
-        cog, mock_db, mock_user_stats = llumi_cog
+        cog, mock_db, mock_db = llumi_cog
 
         cog.task_manager.update_db = AsyncMock()
 
@@ -733,7 +719,7 @@ class TestTaskLoops:
     @pytest.mark.asyncio
     async def test_update_db_task_handles_exception(self, llumi_cog, caplog):
         """Test that update_db_task logs exception without crashing."""
-        cog, mock_db, mock_user_stats = llumi_cog
+        cog, mock_db, mock_db = llumi_cog
 
         cog.task_manager.update_db = AsyncMock(side_effect=Exception("Test error"))
 
@@ -746,7 +732,7 @@ class TestTaskLoops:
     @pytest.mark.asyncio
     async def test_update_usernames_task_calls_update_usernames(self, llumi_cog):
         """Test that update_usernames_task executes task_manager.update_usernames."""
-        cog, mock_db, mock_user_stats = llumi_cog
+        cog, mock_db, mock_db = llumi_cog
 
         cog.task_manager.update_usernames = AsyncMock()
 
@@ -757,7 +743,7 @@ class TestTaskLoops:
     @pytest.mark.asyncio
     async def test_update_usernames_task_handles_exception(self, llumi_cog, caplog):
         """Test that update_usernames_task logs exception without crashing."""
-        cog, mock_db, mock_user_stats = llumi_cog
+        cog, mock_db, mock_db = llumi_cog
 
         cog.task_manager.update_usernames = AsyncMock(side_effect=Exception("Test error"))
 
@@ -775,7 +761,7 @@ class TestPostPrediction:
     async def test_posts_to_predictions_channel(self, task_manager):
         """Test that prediction is posted to the configured predictions channel."""
         from strofkabot.config import PREDICTIONS_CHANNEL_ID
-        from strofkabot.discord_db import Prediction
+        from strofkabot.db import Prediction
 
         manager, mock_db, _ = task_manager
 
@@ -818,7 +804,7 @@ class TestPostPrediction:
     @pytest.mark.asyncio
     async def test_adds_voting_reactions(self, task_manager):
         """Test that thumbs up and thumbs down reactions are added."""
-        from strofkabot.discord_db import Prediction
+        from strofkabot.db import Prediction
 
         manager, mock_db, _ = task_manager
 
@@ -862,7 +848,7 @@ class TestPostPrediction:
     @pytest.mark.asyncio
     async def test_logs_warning_when_channel_not_found(self, task_manager, caplog):
         """Test that warning is logged when predictions channel is not found."""
-        from strofkabot.discord_db import Prediction
+        from strofkabot.db import Prediction
 
         manager, mock_db, _ = task_manager
 
@@ -898,9 +884,7 @@ async def test_scan_rolls_back_failed_batch_and_resumes_at_exact_message(
     db = message_database
     bot = MagicMock()
     bot.user.id = 1
-    manager = BackgroundTaskManager(
-        bot, db, UserStats(db), MessageFilter(), logging.getLogger("test")
-    )
+    manager = BackgroundTaskManager(bot, db, MessageFilter(), logging.getLogger("test"))
     channel = MagicMock(id=7)
     channel.name = "channel"
     timestamp = datetime.datetime(2024, 1, 1, tzinfo=datetime.UTC)
@@ -949,9 +933,7 @@ async def test_text_and_forum_threads_have_independent_history(message_database)
     db = message_database
     bot = MagicMock()
     bot.user.id = 1
-    manager = BackgroundTaskManager(
-        bot, db, UserStats(db), MessageFilter(), logging.getLogger("test")
-    )
+    manager = BackgroundTaskManager(bot, db, MessageFilter(), logging.getLogger("test"))
     text, forum = MagicMock(id=5), MagicMock(id=6)
     text.name, forum.name = "text", "forum"
     manager.guild = MagicMock(text_channels=[text], forums=[forum])

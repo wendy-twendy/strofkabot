@@ -15,16 +15,15 @@ async def fetch_inflation_data(user_stats) -> tuple[list[dict], list[dict]]:
     return monthly_data, yearly_data
 
 
-def calculate_monthly_inflation(monthly_data: list[dict]) -> list[dict]:
-    """Calculate month-over-month inflation percentages."""
-    monthly_inflation = []
+def _calc_inflation(records, label_key: str, label_fn) -> list[dict]:
+    out = []
     prev_avg = None
-    for record in reversed(monthly_data):
+    for record in records:
         if prev_avg is not None:
             change = ((record["average_rpm"] - prev_avg) / prev_avg) * 100 if prev_avg != 0 else 0
-            monthly_inflation.append(
+            out.append(
                 {
-                    "month_year": f"{record['year']}-{record['month']:02d}",
+                    label_key: label_fn(record),
                     "change_percentage": round(change, 2),
                     "average_rpm": record["average_rpm"],
                     "total_reactions": record.get("total_reactions", 0),
@@ -32,34 +31,26 @@ def calculate_monthly_inflation(monthly_data: list[dict]) -> list[dict]:
                 }
             )
         prev_avg = record["average_rpm"]
-    return monthly_inflation
+    return out
+
+
+def calculate_monthly_inflation(monthly_data: list[dict]) -> list[dict]:
+    """Calculate month-over-month inflation percentages."""
+    return _calc_inflation(
+        reversed(monthly_data), "month_year", lambda r: f"{r['year']}-{r['month']:02d}"
+    )
 
 
 def calculate_yearly_inflation(yearly_data: list[dict]) -> list[dict]:
     """Calculate year-over-year inflation percentages."""
-    yearly_inflation = []
-    prev_avg = None
-    for record in yearly_data:
-        if prev_avg is not None:
-            change = ((record["average_rpm"] - prev_avg) / prev_avg) * 100 if prev_avg != 0 else 0
-            yearly_inflation.append(
-                {
-                    "year": record["year"],
-                    "change_percentage": round(change, 2),
-                    "average_rpm": record["average_rpm"],
-                    "total_reactions": record.get("total_reactions", 0),
-                    "total_messages": record.get("total_messages", 0),
-                }
-            )
-        prev_avg = record["average_rpm"]
-    return yearly_inflation
+    return _calc_inflation(yearly_data, "year", lambda r: r["year"])
 
 
 async def fetch_gdp_data(user_stats, show_all: bool = False) -> list[dict]:
     """Fetch total messages per month from user_stats_monthly.
 
     Args:
-        user_stats: UserStats instance for database access.
+        user_stats: Database instance for stats access.
         show_all: If True, returns all data without limit. If False, limits to 24 months.
     """
     limit = None if show_all else 24
@@ -75,77 +66,35 @@ async def fetch_hdi_data(user_stats) -> list[dict]:
     return await user_stats.get_hdi_data(limit=24)
 
 
-async def get_reaction_trade_data(user_stats, user_id: int, guild: discord.Guild) -> dict[str, Any]:
-    """Fetch reaction trade data for a specific user from the past year."""
-    one_year_ago = datetime.datetime.now() - datetime.timedelta(days=365)
-    year, month = one_year_ago.year, one_year_ago.month
-
-    # Get raw data from DAL
-    raw_data = await user_stats.get_reaction_trade_data(user_id, year, month, limit=5)
-
-    # Resolve Discord member names for exports
-    exports = []
-    for receiver_id, count in raw_data["exports"]:
-        member = guild.get_member(receiver_id)
-        name = member.display_name if member else f"User {receiver_id}"
-        exports.append((name, count))
-
-    # Resolve Discord member names for imports
-    imports = []
-    for giver_id, count in raw_data["imports"]:
-        member = guild.get_member(giver_id)
-        name = member.display_name if member else f"User {giver_id}"
-        imports.append((name, count))
+def _resolve_trade_names(raw_data: dict, guild: discord.Guild) -> dict[str, Any]:
+    def _name(uid: int) -> str:
+        member = guild.get_member(uid)
+        return member.display_name if member else f"User {uid}"
 
     return {
-        "exports": exports,
-        "imports": imports,
+        "exports": [(_name(uid), count) for uid, count in raw_data["exports"]],
+        "imports": [(_name(uid), count) for uid, count in raw_data["imports"]],
         "total_given": raw_data["total_given"],
         "total_received": raw_data["total_received"],
         "trade_balance": raw_data["trade_balance"],
     }
+
+
+async def get_reaction_trade_data(user_stats, user_id: int, guild: discord.Guild) -> dict[str, Any]:
+    """Fetch reaction trade data for a specific user from the past year."""
+    one_year_ago = datetime.datetime.now() - datetime.timedelta(days=365)
+    raw_data = await user_stats.get_reaction_trade_data(
+        user_id, one_year_ago.year, one_year_ago.month, limit=5
+    )
+    return _resolve_trade_names(raw_data, guild)
 
 
 async def get_reaction_trade_data_for_month(
     user_stats, user_id: int, year: int, month: int, guild: discord.Guild
 ) -> dict[str, Any]:
-    """Fetch reaction trade data for a specific user for a single month.
-
-    Args:
-        user_stats: UserStats instance for database access.
-        user_id: The Discord user ID.
-        year: The year to query.
-        month: The month to query.
-        guild: Discord guild for member name resolution.
-
-    Returns:
-        Dictionary with exports, imports, total_given, total_received, and trade_balance,
-        with member names resolved.
-    """
-    # Get raw data from business logic layer
+    """Fetch reaction trade data for a specific user for a single month."""
     raw_data = await user_stats.get_reaction_trade_data_for_month(user_id, year, month, limit=5)
-
-    # Resolve Discord member names for exports
-    exports = []
-    for receiver_id, count in raw_data["exports"]:
-        member = guild.get_member(receiver_id)
-        name = member.display_name if member else f"User {receiver_id}"
-        exports.append((name, count))
-
-    # Resolve Discord member names for imports
-    imports = []
-    for giver_id, count in raw_data["imports"]:
-        member = guild.get_member(giver_id)
-        name = member.display_name if member else f"User {giver_id}"
-        imports.append((name, count))
-
-    return {
-        "exports": exports,
-        "imports": imports,
-        "total_given": raw_data["total_given"],
-        "total_received": raw_data["total_received"],
-        "trade_balance": raw_data["trade_balance"],
-    }
+    return _resolve_trade_names(raw_data, guild)
 
 
 async def fetch_hourly_activity_data_for_month(

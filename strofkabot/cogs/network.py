@@ -7,8 +7,7 @@ from statistics import quantiles
 import discord
 from discord.ext import commands
 
-from strofkabot.discord_db import Database
-from strofkabot.user_stats import UserStats
+from strofkabot.db import Database
 from strofkabot.utils import (
     adjust_month,
     build_affinity_graph,
@@ -76,13 +75,11 @@ class NetworkCog(commands.Cog):
         self,
         bot: commands.Bot,
         db: Database,
-        user_stats: UserStats,
         guild: discord.Guild | None,
         logger: logging.Logger,
     ):
         self.bot = bot
         self.db = db
-        self.user_stats = user_stats
         self.guild = guild
         self.logger = logger
 
@@ -109,9 +106,7 @@ class NetworkCog(commands.Cog):
             start_year, start_month = get_rolling_start_month(months)
 
             # Fetch data
-            reaction_data = await self.user_stats.get_reaction_network_rolling(
-                start_year, start_month
-            )
+            reaction_data = await self.db.get_reaction_network_rolling(start_year, start_month)
 
             if not reaction_data:
                 await ctx.send("No reaction data available for this period.")
@@ -154,7 +149,7 @@ class NetworkCog(commands.Cog):
 
             self.logger.info(f"Generating connections for {target_year}-{target_month:02d}")
 
-            rows = await self.user_stats.get_reaction_network_for_month(target_year, target_month)
+            rows = await self.db.get_reaction_network_for_month(target_year, target_month)
 
             if not rows:
                 await ctx.send(f"No reaction data available for {period_str}.")
@@ -245,7 +240,7 @@ class NetworkCog(commands.Cog):
                     y += 1
 
             # Fetch reply network data
-            reply_data = await self.user_stats.get_reply_network_for_months(year_months)
+            reply_data = await self.db.get_reply_network_for_months(year_months)
 
             if not reply_data:
                 period_str = format_period_string(start_year, start_month, months)
@@ -332,9 +327,7 @@ class NetworkCog(commands.Cog):
             )
 
             # Fetch data
-            data = await self.user_stats.get_echo_chamber_data(
-                target_user.id, start_year, start_month
-            )
+            data = await self.db.get_echo_chamber_data(target_user.id, start_year, start_month)
 
             # Check if there's any data
             if not data["outgoing"] and not data["incoming"]:

@@ -15,24 +15,21 @@ class TestUserStatsCogInit:
     def test_init_stores_dependencies(self):
         """Test that all dependencies are stored correctly."""
         bot = MagicMock()
-        user_stats = MagicMock()
         db = MagicMock()
         logger = logging.getLogger("test")
 
-        cog = UserStatsCog(bot, user_stats, db, logger)
+        cog = UserStatsCog(bot, db, logger)
 
         assert cog.bot is bot
-        assert cog.user_stats is user_stats
         assert cog.db is db
         assert cog.logger is logger
 
     def test_init_with_none_db(self):
         """Test initialization with None db."""
         bot = MagicMock()
-        user_stats = MagicMock()
         logger = logging.getLogger("test")
 
-        cog = UserStatsCog(bot, user_stats, None, logger)
+        cog = UserStatsCog(bot, None, logger)
 
         assert cog.db is None
 
@@ -43,10 +40,9 @@ class TestSendRpmStats:
     @pytest.fixture
     def cog(self):
         bot = MagicMock()
-        user_stats = MagicMock()
         db = MagicMock()
         logger = logging.getLogger("test")
-        return UserStatsCog(bot, user_stats, db, logger)
+        return UserStatsCog(bot, db, logger)
 
     @pytest.fixture
     def mock_ctx(self):
@@ -108,10 +104,9 @@ class TestShowMostLiked:
     @pytest.fixture
     def cog(self):
         bot = MagicMock()
-        user_stats = MagicMock()
         db = MagicMock()
         logger = logging.getLogger("test")
-        return UserStatsCog(bot, user_stats, db, logger)
+        return UserStatsCog(bot, db, logger)
 
     @pytest.fixture
     def mock_ctx(self):
@@ -156,10 +151,9 @@ class TestShowActivityHeatmap:
     @pytest.fixture
     def cog(self):
         bot = MagicMock()
-        user_stats = MagicMock()
         db = MagicMock()
         logger = logging.getLogger("test")
-        return UserStatsCog(bot, user_stats, db, logger)
+        return UserStatsCog(bot, db, logger)
 
     @pytest.fixture
     def mock_ctx(self):
@@ -175,9 +169,8 @@ class TestShowActivityHeatmap:
     async def test_activity_without_db(self, mock_ctx):
         """Test activity command when db is None."""
         bot = MagicMock()
-        user_stats = MagicMock()
         logger = logging.getLogger("test")
-        cog = UserStatsCog(bot, user_stats, None, logger)
+        cog = UserStatsCog(bot, None, logger)
 
         await cog.show_activity_heatmap.callback(cog, mock_ctx)
         mock_ctx.send.assert_called_with("Activity data is not available.")
@@ -228,10 +221,9 @@ class TestSendActivityHeatmap:
     @pytest.fixture
     def cog(self):
         bot = MagicMock()
-        user_stats = MagicMock()
         db = AsyncMock()
         logger = logging.getLogger("test")
-        return UserStatsCog(bot, user_stats, db, logger)
+        return UserStatsCog(bot, db, logger)
 
     @pytest.fixture
     def mock_ctx(self):

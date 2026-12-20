@@ -41,6 +41,7 @@ du -h "$work/strofkabot.bundle"
 step="archive data, database snapshot and code"
 echo "Archiving data without recompressing attachments..."
 tar -cf "$part" --exclude='data/db.sqlite3*' \
+    --exclude='data/history_search.sqlite3*' \
     --exclude='data/vector_store/bm25_index' \
     --exclude='data/vector_store/nonexistent.pkl' -C "$repo" data
 # Append separately so the live database exclusion cannot skip the snapshot.
